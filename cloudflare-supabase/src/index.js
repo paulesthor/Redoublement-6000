@@ -1508,7 +1508,7 @@ route('GET', '/api/trades', async ({ env, user }) => (await ensureGameSchema(env
 route('GET', '/api/players/:id/cards', async ({ env, params }) => {
   const id = +params.id;
   if (!(await one(env, 'SELECT 1 x FROM users WHERE id = ? AND is_bot = 0', id))) bad('Joueur introuvable', 404);
-  return { cards: await all(env, 'SELECT c.id, c.title, c.rarity, c.atk, c.def, c.image, c.shiny, c.views, i.qty FROM inventory i JOIN cards c ON c.id = i.card_id WHERE i.user_id = ?', id) };
+  return { cards: await all(env, 'SELECT c.id, c.title, c.rarity, c.atk, c.def, c.image, c.shiny, c.views, i.qty FROM inventory i JOIN cards c ON c.id = i.card_id WHERE i.user_id = ? AND i.qty > 0', id) };
 });
 route('GET', '/api/cards/search', async ({ env, query }) => {
   const q = (query.get('q') || '').trim();
@@ -1520,12 +1520,12 @@ const TRADE_MAX_PRICE = 1000000;
 route('POST', '/api/trades', async ({ env, ctx, user, body }) => {
   const to = +body.to;
   if (to === user.id || !(await one(env, 'SELECT 1 FROM users WHERE id = ?', to))) bad('Destinataire invalide');
-  if (!(await one(env, 'SELECT 1 FROM inventory WHERE user_id = ? AND card_id = ?', user.id, +body.offer_card))) bad('Tu ne possèdes pas la carte proposée');
+  if (!(await one(env, 'SELECT 1 FROM inventory WHERE user_id = ? AND card_id = ? AND qty > 0', user.id, +body.offer_card))) bad('Tu ne possèdes pas la carte proposée');
   await ensureGameSchema(env);
   const price = Math.floor(+body.price) || 0, sale = price > 0 && !body.want_card;                       // vente directe : une carte contre des pièces, à un joueur précis
   if (body.price !== undefined && body.price !== null && body.price !== '' && !sale && !body.want_card) bad(`Prix invalide (entre 1 et ${TRADE_MAX_PRICE} pièces)`);
   if (sale && (price < 1 || price > TRADE_MAX_PRICE)) bad(`Prix invalide (entre 1 et ${TRADE_MAX_PRICE} pièces)`);
-  if (!sale && !(await one(env, 'SELECT 1 FROM inventory WHERE user_id = ? AND card_id = ?', to, +body.want_card))) bad('Ce joueur ne possède pas la carte demandée');
+  if (!sale && !(await one(env, 'SELECT 1 FROM inventory WHERE user_id = ? AND card_id = ? AND qty > 0', to, +body.want_card))) bad('Ce joueur ne possède pas la carte demandée');
   await run(env, 'INSERT INTO trades (from_id, to_id, offer_card, want_card, price, created) VALUES (?,?,?,?,?,?)', user.id, to, +body.offer_card, sale ? null : +body.want_card, sale ? price : null, now());
   bq(env, ctx, user.id, { trade_propose: 1 });
   if (sale) { const c = await one(env, 'SELECT title FROM cards WHERE id = ?', +body.offer_card); notify(env, ctx, { t: 'notify', msg: `${user.name} te propose « ${c?.title ?? 'une carte'} » pour ${price} pièces` }, to); }
@@ -1541,33 +1541,41 @@ route('POST', '/api/trades/:id/:action', async ({ env, ctx, user, params }) => {
   else if (params.action === 'decline') { if (t.to_id !== user.id) bad('Interdit', 403); await setStatus('declined'); }
   else if (params.action === 'accept') {
     if (t.to_id !== user.id) bad('Interdit', 403);
-    if (t.price > 0 && !t.want_card) {                                                         // vente directe : le joueur paie, reçoit la carte, le vendeur reçoit les pièces
-      const end = await sanctions.check(env, user);
-      if (end) bad('Tes dépenses sont suspendues : tu ne peux pas acheter pour le moment.', 403);
-      if (!(await setStatus('done')).meta.changes) bad('Échange introuvable', 404);
-      const revert = () => run(env, "UPDATE trades SET status = 'pending' WHERE id = ?", t.id);
-      const paid = await run(env, 'UPDATE users SET coins = coins - ? WHERE id = ? AND coins >= ?', t.price, user.id, t.price);
-      if (!paid.meta.changes) { await revert(); bad(`Pas assez de pièces (${t.price} requises)`); }
-      const took = await run(env, 'UPDATE inventory SET qty = qty - 1 WHERE user_id = ? AND card_id = ? AND qty > 0', t.from_id, t.offer_card);
-      if (!took.meta.changes) { await env.DB.batch([st(env, 'UPDATE users SET coins = coins + ? WHERE id = ?', t.price, user.id), st(env, "UPDATE trades SET status = 'pending' WHERE id = ?", t.id)]); bad("Le vendeur n'a plus cette carte"); }
-      await env.DB.batch([st(env, 'DELETE FROM inventory WHERE qty <= 0'), addCard(env, user.id, t.offer_card), st(env, 'UPDATE users SET coins = coins + ? WHERE id = ?', t.price, t.from_id)]);
-      bq(env, ctx, t.to_id, { trade_done: 1 }); bq(env, ctx, t.from_id, { trade_done: 1 });
-      notify(env, ctx, { t: 'refresh', what: 'trades' }, t.from_id);
-      notify(env, ctx, { t: 'notify', msg: `Vente conclue : ${user.name} t'a acheté ta carte pour ${t.price} pièces.` }, t.from_id);
-      return { ok: true };
+    // TOUT se fait dans UNE seule transaction (un seul envoi à la base) : soit l'échange est entier, soit rien ne bouge. Avant, chaque étape était un appel séparé :
+    // une coupure entre deux appels (délai, limite de calcul) laissait une carte retirée sans être donnée, et l'échange restait bloqué (« l'un de vous n'a plus la carte »).
+    // L'échange est « réservé » par un jeton écrit dans son statut ; chaque étape suivante ne s'exécute que si ce jeton est bien là (donc jamais deux fois, jamais à moitié).
+    const sale = t.price > 0 && !t.want_card;
+    if (sale) { const end = await sanctions.check(env, user); if (end) bad('Tes dépenses sont suspendues : tu ne peux pas acheter pour le moment.', 403); }
+    const tok = 'run' + now() + Math.floor(Math.random() * 1e6), mine = `EXISTS (SELECT 1 FROM trades WHERE id = ${+t.id} AND status = '${tok}')`;
+    const has = (uid, cid) => `EXISTS (SELECT 1 FROM inventory WHERE user_id = ${+uid} AND card_id = ${+cid} AND qty > 0)`;
+    const giveOne = (uid, cid) => st(env, `UPDATE inventory SET qty = qty - 1 WHERE user_id = ? AND card_id = ? AND qty > 0 AND ${mine}`, uid, cid);
+    const addOne = (uid, cid) => st(env, `INSERT INTO inventory (user_id, card_id, qty, acquired, rar, sh, skey, nk, fav)
+      SELECT ?1, c.id, 1, ?2, ${rarIdx('c.rarity')}, c.shiny, ${rarIdx('c.rarity')}::bigint * 1000000000 + LEAST(c.views, 999999999), lower(c.title), 0 FROM cards c WHERE c.id = ?3 AND ${mine}
+      ON CONFLICT(user_id, card_id) DO UPDATE SET qty = inventory.qty + 1`, uid, now(), cid);
+    const ids = sale ? [t.offer_card] : [t.offer_card, t.want_card];
+    const stmts = [
+      // 0 : réservation, seulement si l'échange est toujours en attente ET que chacun a bien sa carte (et l'acheteur assez de pièces)
+      st(env, `UPDATE trades SET status = ? WHERE id = ? AND status = 'pending' AND ${has(t.from_id, t.offer_card)} AND ${sale ? `(SELECT coins FROM users WHERE id = ${+t.to_id}) >= ${+t.price}` : has(t.to_id, t.want_card)}`, tok, t.id),
+      ...(sale ? [st(env, `UPDATE users SET coins = coins - ? WHERE id = ? AND coins >= ? AND ${mine}`, t.price, t.to_id, t.price)] : []),
+      giveOne(t.from_id, t.offer_card), ...(sale ? [] : [giveOne(t.to_id, t.want_card)]),
+      addOne(t.to_id, t.offer_card), ...(sale ? [] : [addOne(t.from_id, t.want_card)]),
+      ...(sale ? [st(env, `UPDATE users SET coins = coins + ? WHERE id = ? AND ${mine}`, t.price, t.from_id)] : []),
+      st(env, `DELETE FROM inventory WHERE qty <= 0 AND user_id IN (?, ?) AND card_id IN (${ids.map(() => '?').join(',')}) AND ${mine}`, t.from_id, t.to_id, ...ids),
+      st(env, "UPDATE trades SET status = 'done' WHERE id = ? AND status = ?", t.id, tok),
+    ];
+    const res = await env.DB.batch(stmts);
+    if (!res[0].meta.changes) {                                                               // rien n'a bougé : on explique pourquoi
+      const now_ = await one(env, 'SELECT status FROM trades WHERE id = ?', t.id);
+      if (!now_ || now_.status !== 'pending') bad('Échange introuvable', 404);
+      const [offerHeld, wantHeld, coins] = await Promise.all([one(env, 'SELECT qty FROM inventory WHERE user_id = ? AND card_id = ? AND qty > 0', t.from_id, t.offer_card), sale ? null : one(env, 'SELECT qty FROM inventory WHERE user_id = ? AND card_id = ? AND qty > 0', t.to_id, t.want_card), one(env, 'SELECT coins FROM users WHERE id = ?', t.to_id)]);
+      const names = new Map((await all(env, 'SELECT id, name FROM users WHERE id IN (?, ?)', t.from_id, t.to_id)).map(r => [r.id, r.name]));
+      if (!offerHeld) bad(sale ? "Le vendeur n'a plus cette carte" : `${names.get(t.from_id) || 'Le joueur'} n'a plus la carte qu'il propose`);
+      if (sale && +coins?.coins < t.price) bad(`Pas assez de pièces (${t.price} requises)`);
+      if (!sale && !wantHeld) bad(`Tu n'as plus la carte demandée`);
+      bad('Échange impossible pour le moment, réessaie');
     }
-    if (!(await setStatus('done')).meta.changes) bad('Échange introuvable', 404);
-    const take = (uid, cid) => run(env, 'UPDATE inventory SET qty = qty - 1 WHERE user_id = ? AND card_id = ? AND qty > 0', uid, cid);
-    if (!(await take(t.from_id, t.offer_card)).meta.changes) { await run(env, "UPDATE trades SET status = 'pending' WHERE id = ?", t.id); bad("L'un de vous n'a plus la carte concernée"); }
-    if (!(await take(t.to_id, t.want_card)).meta.changes) {
-      await env.DB.batch([addCard(env, t.from_id, t.offer_card), st(env, "UPDATE trades SET status = 'pending' WHERE id = ?", t.id)]);
-      bad("L'un de vous n'a plus la carte concernée");
-    }
-    await env.DB.batch([
-      st(env, 'DELETE FROM inventory WHERE qty <= 0'),
-      addCard(env, t.to_id, t.offer_card), addCard(env, t.from_id, t.want_card),
-    ]);
     bq(env, ctx, t.to_id, { trade_done: 1 }); bq(env, ctx, t.from_id, { trade_done: 1 });
+    if (sale) { notify(env, ctx, { t: 'refresh', what: 'trades' }, t.from_id); notify(env, ctx, { t: 'notify', msg: `Vente conclue : ${user.name} t'a acheté ta carte pour ${t.price} pièces.` }, t.from_id); return { ok: true }; }
   } else bad('Action inconnue', 404);
   const other = t.from_id === user.id ? t.to_id : t.from_id;
   notify(env, ctx, { t: 'refresh', what: 'trades' }, other);
@@ -2287,7 +2295,8 @@ export default {
       const t0 = Date.now();
       await maintenance(withDb(env0)).catch(e => console.error('entretien', e));
       await commu.autoFinish(env).catch(e => console.error('clôture automatique de l\'événement', e));   // à l'heure prévue, sans intervention
-      await guard.repair(env).catch(e => console.error('rattrapage des ouvertures', e));   // paquets pris par une ouverture abandonnée : rendus   // en PREMIER : léger, et jamais privé de son budget d'appels par les tâches lourdes qui suivent (c'est pourquoi le journal ne se purgeait plus)
+      await guard.repair(env).catch(e => console.error('rattrapage des ouvertures', e));
+      await run(env, 'DELETE FROM inventory WHERE qty <= 0').catch(e => console.error('cartes à 0 exemplaire', e));   // lignes fantômes laissées par d'anciens échanges interrompus   // paquets pris par une ouverture abandonnée : rendus   // en PREMIER : léger, et jamais privé de son budget d'appels par les tâches lourdes qui suivent (c'est pourquoi le journal ne se purgeait plus)
       await market.tick(env, ctx).catch(e => console.error('market', e));   // les lots de légendaires du Marché : léger et attendu par les joueurs, donc AVANT les tâches lentes (Wikimedia, réserve) qui peuvent épuiser le budget d'appels du passage
       // les marchés (bourse, marché noir) sont construits ICI, une fois pour tout le monde, puis rangés en base : les joueurs ne font que les lire (et plus aucune visite ne relance Wikimedia)
       pvStart(9);   // au plus 9 demandes à Wikimedia par passage, espacées de 13 s (leur limite : environ 5 par minute) : le reste attend le passage suivant
