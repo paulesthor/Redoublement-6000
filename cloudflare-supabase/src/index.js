@@ -146,11 +146,12 @@ async function drawCards(env, origin, n, w = CFG.DROP, theme = null, ev = null, 
     }
   });
   // cartes d'événement : la carte recherchée du jour et une carte de l'album éphémère remplacent une carte de basse rareté du paquet
-  for (const c of theme ? [] : [ev?.hunt && { r: ev.hunt.r }, ev?.album?.length && { r: ev.album[Math.floor(Math.random() * ev.album.length)].r }].filter(Boolean)) {
+  for (const c of theme ? [] : [ev?.forced && { r: ev.forced.r, forced: true }, ev?.hunt && { r: ev.hunt.r }, ev?.album?.length && { r: ev.album[Math.floor(Math.random() * ev.album.length)].r }].filter(Boolean)) {
     if (picks.some(p => p.rank === c.r)) continue;
     const slot = picks.findIndex(p => !p.ready && (p.rarity === 'common' || p.rarity === 'uncommon')), i = slot >= 0 ? slot : picks.findIndex(p => p.rarity !== 'legendary');
     if (i < 0) continue;
     const rarity = RARITIES.find(r => c.r >= ranges[r][0] && c.r < ranges[r][1]) ?? 'common';
+    if (c.forced) { const e = await entryAt(env, origin, c.r); if (uniq && rarity === 'legendary') await claimLegend(env, e[0]).catch(() => {}); picks[i] = { rarity, rank: c.r, entry: e, shiny: 0 }; continue; }   // carte garantie par l'administrateur : toujours donnée, même si elle existe déjà
     if (uniq && rarity === 'legendary') { const f = await legendOf(c.r); if (f) picks[i] = { rarity, rank: c.r, entry: f.entry, shiny: f.shiny }; continue; }   // carte recherchée légendaire : seulement si elle n'existe pas encore
     picks[i] = { rarity, rank: c.r };
   }
@@ -910,9 +911,10 @@ route('POST', '/api/packs/open', async ({ env, ctx, user, origin }) => {
     if (!t.ok) bad('Plus de booster disponible, patiente un peu !');
     guardKey = t.key;
   }
-  let drawn = null;
+  let drawn = null, forced = null;
   try {
     const fake = await fakeGod(env, u), evm = fake ? { allCommon: true } : await events.drawMods(env, origin, u.id);
+    if (!fake && (forced = await takeForced(env, u.id))) { evm.forced = forced; evm.direct = true; }
     drawn = (!fake && !evm.direct && await takePrepared(env, u.id, weightKey(u))) || await drawCards(env, origin, PACK_SIZE, userWeights(u), null, evm, u.id);
     // la préparation du paquet suivant ne se fait PLUS ici : le plan gratuit compte tout le travail de la requête (même après la réponse) dans sa limite de calcul, et l'ouverture était coupée (« Worker exceeded resource limits »).
     // Elle se fait dans la requête séparée /api/packs/next, que l'appli envoie juste après l'ouverture.
@@ -921,10 +923,18 @@ route('POST', '/api/packs/open', async ({ env, ctx, user, origin }) => {
     return out;
   } catch (e) {                                            // échec après avoir pris le paquet : on le rend (jamais de paquet perdu), l'appli peut réessayer ; si ce remboursement échoue aussi, le marqueur le fera plus tard
     if (guardKey) await guard.refund(env, u.id, guardKey);
+    if (forced) await putForced(env, u.id, forced).catch(() => {});   // le paquet n'a pas été ouvert : la carte garantie reste pour le suivant
     if (drawn) await releaseLegends(env, drawn).catch(() => {});
     throw e;
   }
 });
+/** Carte garantie dans le PROCHAIN paquet d'un joueur (réglée par l'administrateur, par exemple pour compenser un bug) : lue et retirée en une seule opération, une seule fois. */
+const forceKey = uid => 'force_card:' + uid;
+async function takeForced(env, uid) {
+  const r = (await env.DB.batch([st(env, 'DELETE FROM settings WHERE key = ? RETURNING value', forceKey(uid))]))[0].results?.[0];
+  try { return r ? JSON.parse(r.value) : null; } catch { return null; }
+}
+const putForced = (env, uid, f) => run(env, 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', forceKey(uid), JSON.stringify(f));
 /** Plaisanterie rare : un paquet sur 250 est un FAUX godpack (l'animation de godpack, puis un doigt d'honneur et dix communes). PRANK = '0' la coupe (tests). */
 const fakeGod = async (env, user) => {
   if (env.PRANK === '0') return false;
@@ -938,15 +948,17 @@ route('POST', '/api/packs/buy', async ({ env, ctx, user, origin }) => {
   const paid = await guard.take(env, user.id, st(env, 'UPDATE users SET coins = coins - ? WHERE id = ? AND coins >= ?', CFG.PACK_PRICE, user.id, CFG.PACK_PRICE), 'b', String(CFG.PACK_PRICE));
   if (!paid.ok) bad(`Pas assez de pièces (${CFG.PACK_PRICE} requises)`);
   const guardKey = paid.key;
-  let drawn = null;
+  let drawn = null, forced = null;
   try {
     const fake = await fakeGod(env, user), evm = fake ? { allCommon: true } : await events.drawMods(env, origin, user.id);
+    if (!fake && (forced = await takeForced(env, user.id))) { evm.forced = forced; evm.direct = true; }
     drawn = (!fake && !evm.direct && await takePrepared(env, user.id, weightKey(user))) || await drawCards(env, origin, PACK_SIZE, userWeights(user), null, evm, user.id);
     const out = await finishPack(env, ctx, user, drawn, CFG.PACK_PRICE, fake);
     await guard.release(env, user.id, guardKey);
     return out;
   } catch (e) {                                            // échec après paiement : les pièces sont rendues (par le marqueur si ce remboursement-ci échoue)
     await guard.refund(env, user.id, guardKey);
+    if (forced) await putForced(env, user.id, forced).catch(() => {});
     if (drawn) await releaseLegends(env, drawn).catch(() => {});
     throw e;
   }
@@ -2081,6 +2093,23 @@ route('GET', '/api/admin/market', admin(async ({ env }) => {
   const lots = await all(env, `SELECT a.id, a.start_price, a.bid, a.bidder_id, a.ends_at, c.title, c.rarity, c.shiny, u.name seller FROM auctions a JOIN cards c ON c.id = a.card_id JOIN users u ON u.id = a.seller_id
     WHERE a.status = 'open' AND a.ends_at > ? AND u.is_bot = 1 ORDER BY a.id DESC LIMIT 25`, now());
   return { bots: bots.map(b => ({ id: b.id, name: b.name })), lots, rarities: RARITIES, labels: CFG.LABELS };
+}));
+/** Administrateur : carte garantie dans le prochain paquet d'un joueur (une seule fois). Si la carte est déjà possédée, il faut confirmer (elle serait en double). */
+route('GET', '/api/admin/next-card', admin(async ({ env }) => ({
+  pending: (await all(env, "SELECT u.name, s.value FROM settings s JOIN users u ON s.key = 'force_card:' || u.id WHERE s.key LIKE 'force_card:%' ORDER BY u.name")).map(r => { let v = {}; try { v = JSON.parse(r.value); } catch { /* ignoré */ } return { name: r.name, title: v.title || '?' }; }),
+})));
+route('POST', '/api/admin/next-card', admin(async ({ env, origin, body }) => {
+  const u = await one(env, 'SELECT id, name FROM users WHERE lower(name) = lower(?) AND is_bot = 0', String(body.name || '').trim());
+  if (!u) bad('Joueur introuvable', 404);
+  if (body.clear) { await run(env, 'DELETE FROM settings WHERE key = ?', forceKey(u.id)); return { ok: true, name: u.name, cleared: true }; }
+  const title = String(body.title || '').trim(); if (!title) bad('Indique le titre exact de la carte');
+  const rank = await rankOf(env, origin, title); if (rank == null) bad('Cette page n’est pas dans le catalogue (titre exact, avec accents)', 404);
+  const { ranges } = await getMeta(env, origin), rarity = RARITIES.find(r => rank >= ranges[r][0] && rank < ranges[r][1]) ?? 'common';
+  const [id, t] = await entryAt(env, origin, rank);
+  const holders = (await all(env, 'SELECT u.name, i.qty FROM inventory i JOIN users u ON u.id = i.user_id WHERE i.card_id = ? AND i.qty > 0', id)).map(h => ({ name: h.name, qty: +h.qty }));
+  if (holders.length && !body.confirm) return { ok: false, needConfirm: true, title: t, rarity, holders };
+  await putForced(env, u.id, { r: rank, title: t });
+  return { ok: true, name: u.name, title: t, rarity, holders };
 }));
 route('POST', '/api/admin/lot', admin(async ({ env, ctx, origin, body }) => {
   const title = String(body.title || '').trim(); if (!title) bad('Choisis une carte');
