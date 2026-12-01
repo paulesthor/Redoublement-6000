@@ -2111,21 +2111,6 @@ route('POST', '/api/admin/next-card', admin(async ({ env, origin, body }) => {
   await putForced(env, u.id, { r: rank, title: t });
   return { ok: true, name: u.name, title: t, rarity, holders };
 }));
-/** Administrateur : se donner à soi-même UNE carte précise (dépannage après un bug d'échange). Refusé si on la possède déjà ; confirmation si un autre joueur l'a (elle serait en double). */
-route('POST', '/api/admin/self-card', admin(async ({ env, ctx, user, origin, body }) => {
-  const title = String(body.title || '').trim(); if (!title) bad('Indique le titre exact de la carte');
-  const rank = await rankOf(env, origin, title); if (rank == null) bad('Cette page n’est pas dans le catalogue (titre exact, avec accents)', 404);
-  const { ranges } = await getMeta(env, origin), rarity = RARITIES.find(r => rank >= ranges[r][0] && rank < ranges[r][1]) ?? 'common';
-  const [id, t, views] = await entryAt(env, origin, rank);
-  if (await one(env, 'SELECT 1 x FROM inventory WHERE user_id = ? AND card_id = ? AND qty > 0', user.id, id)) return { ok: false, already: true, title: t };
-  const holders = (await all(env, 'SELECT u.name, i.qty FROM inventory i JOIN users u ON u.id = i.user_id WHERE i.card_id = ? AND i.qty > 0', id)).map(h => ({ name: h.name, qty: +h.qty }));
-  if (holders.length && !body.confirm) return { ok: false, needConfirm: true, title: t, rarity, holders };
-  if (rarity === 'legendary' && await uniqueOn(env)) await claimLegend(env, id).catch(() => {});
-  await env.DB.batch([insertCard(env, { id, title: t, views, rarity, shiny: 0, ...stats(t, rarity, false) }), addCard(env, user.id, id)]);
-  statsCache.delete(user.id);
-  notify(env, ctx, { t: 'notify', msg: `« ${t} » a été ajoutée à ta collection` }, user.id);
-  return { ok: true, title: t, rarity, holders };
-}));
 route('POST', '/api/admin/lot', admin(async ({ env, ctx, origin, body }) => {
   const title = String(body.title || '').trim(); if (!title) bad('Choisis une carte');
   const rank = await rankOf(env, origin, title); if (rank == null) bad('Cette page n’est pas dans le catalogue', 404);
