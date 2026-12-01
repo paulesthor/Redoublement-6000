@@ -19,7 +19,7 @@ const store = {
     document.cookie = 'wm_token=; max-age=0; path=/';
   },
 };
-const BUILD = '11.12';   // numéro de build de l'interface (affiché en bas du profil)
+const BUILD = '11.13';   // numéro de build de l'interface (affiché en bas du profil)
 // journal discret (40 derniers évènements) : sert à comprendre un écran blanc ou un rechargement ; visible en touchant 5 fois la ligne « Build » du profil
 const LOADED = new Date();
 const hms = d => d.toLocaleTimeString('fr-FR');
@@ -2042,6 +2042,7 @@ views.settings = async v => {
     ${!me.admin && !eventOn() && perks.includes('anim_urss') ? `<div class="setgrp"><h3>Colis du Parti (récompense du Plan)</h3><div class="panel">${sw('st-ussr', 'Colis et animation URSS', 'Garde le colis du Parti et son animation d\'ouverture dans le jeu normal', pref('wm_ussr', '0') === '1')}
       <label class="fld" style="margin-top:10px">Forme du paquet<select id="st-ussrshape">${[['auto', 'Automatique (selon la meilleure carte)'], ['colis', 'Toujours le colis'], ['dossier', 'Colis puis dossier secret'], ['matriochka', 'Colis, dossier puis matriochka']].map(([k, l]) => `<option value="${k}" ${pref('wm_ussr_shape', 'auto') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <div class="row" style="margin-top:10px"><button class="plain" data-ussr-test="rare" style="flex:1">Voir le colis</button><button class="plain" data-ussr-test="ultra" style="flex:1">Voir le dossier</button><button class="plain" data-ussr-test="legendary" style="flex:1">Voir la matriochka</button></div></div></div>` : ''}
+    ${me.admin ? `<div class="setgrp"><h3>Dépannage (administrateur)</h3><div class="panel"><p class="mut" style="margin:0 0 10px;font-size:13px">Pour te rendre une carte perdue à cause d'un bug d'échange.</p><button class="plain" id="st-neron" style="width:100%">Me donner la carte Néron</button></div></div>` : ''}
     ${me.admin ? `<div class="setgrp"><h3>Onglet Noël (test)</h3><div class="panel">${sw('st-noeltab', 'Onglet Noël', 'Ajoute « Noël » au menu : calendrier, cartes, hotte, photos et réglages de l\'événement. Visible par toi seul.', prefOf('wm_noel_tab') === '1')}</div></div>` : ''}
     ${me.admin ? `<div class="setgrp"><h3>Interface (administrateur)</h3><div class="panel">${sw('st-nui', 'Nouvelle interface', 'Décoche pour revenir à l\'ancienne barre. Les autres joueurs n\'ont pas ce choix.', prefOf('wm_nui_off') !== '1')}</div></div>` : ''}
     ${me.admin ? `<div class="setgrp"><h3>Ambiance URSS (aperçu admin)</h3><div class="panel">${sw('st-ussrui', 'Interface URSS complète', 'Menus, textes, rarités en grades, bandeau Pravda, décor rouge', pref('wm_ussr_ui', '0') === '1')}${sw('st-ussr', 'Ouvertures de paquet URSS', 'Colis du Parti, dossier secret, matriochka, grades militaires', pref('wm_ussr', '0') === '1')}
@@ -2065,6 +2066,12 @@ views.settings = async v => {
   $('#st-cm-souv')?.addEventListener('click', safe(async () => { const r = await api('/commu/souvenirs/close', {}); toast(`Choix clos : ${r.given} souvenir${r.given > 1 ? 's' : ''} attribué${r.given > 1 ? 's' : ''} d'office`, 'ok'); render(); }));
   $('#st-cm-end')?.addEventListener('click', safe(async () => { const r = await api('/commu/finish', {}); await loadCommu(true); await syncUssrUi(); toast(r.winner ? `Gagnant : ${r.winner.name} (${fmt(r.winner.prize)} wikibidou)` : 'Événement clos, aucun gagnant', 'ok'); render(); }));
   $('#st-ussr')?.addEventListener('change', e => setPref('wm_ussr', e.target.checked ? '1' : '0'));
+  $('#st-neron')?.addEventListener('click', safe(async () => {
+    let r = await api('/admin/self-card', { title: 'Néron' });
+    if (r.already) return toast('Tu possèdes déjà « ' + r.title + ' »');
+    if (r.needConfirm) { if (!(await ask('Cette carte existe déjà', [], { text: `« ${r.title} » est déjà possédée par : ${r.holders.map(h => h.name + (h.qty > 1 ? ' ×' + h.qty : '')).join(', ')}. Te la donner quand même créerait un exemplaire de plus.`, ok: 'Me la donner' }))) return; r = await api('/admin/self-card', { title: 'Néron', confirm: true }); }
+    toast(`« ${r.title} » est dans ta collection`, 'ok'); refreshMe().catch(() => {});
+  }));
   $('#st-noeltab')?.addEventListener('change', e => { setPref('wm_noel_tab', e.target.checked ? '1' : '0'); toast(e.target.checked ? 'Onglet Noël ajouté au menu' : 'Onglet Noël retiré', 'ok'); render(); });
   $('#st-nui')?.addEventListener('change', e => { setPref('wm_nui_off', e.target.checked ? '0' : '1'); syncNui(); render(); });
   $('#st-ussrshape')?.addEventListener('change', e => setPref('wm_ussr_shape', e.target.value));

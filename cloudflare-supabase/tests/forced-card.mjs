@@ -43,4 +43,15 @@ ok('un paquet acheté compte aussi : Bob reçoit Hemingway', s === 200 && r.card
 console.log('— la carte garantie remplace une carte faible, sans casser le paquet');
 await call(A, 'POST', '/api/admin/next-card', { name: 'Alice', title: 'Néron', confirm: true });
 [s, r] = await call(A, 'POST', '/api/packs/open', {}); ok('paquet de 10 cartes avec Néron, dans la collection', s === 200 && r.cards.length === 10 && r.cards.some(c => c.id === NERON) && await has(alice, NERON) === 1, J([s, r.error, r.cards?.length, r.cards?.map(c => c.id + ':' + c.title).join('|'), await has(alice, NERON)]));
+console.log('— bouton « Me donner Néron » (dépannage de l\'administrateur)');
+[s, r] = await call(B, 'POST', '/api/admin/self-card', { title: 'Néron' }); ok('réservé à l\'administrateur', s === 403);
+[s, r] = await call(A, 'POST', '/api/admin/self-card', { title: 'Page inexistante xyz' }); ok('titre inconnu refusé', s === 404);
+[s, r] = await call(A, 'POST', '/api/admin/self-card', { title: 'Néron' }); ok('déjà possédée : rien n\'est ajouté', s === 200 && r.already === true && await has(alice, NERON) === 1, J(r));
+await q('DELETE FROM inventory WHERE user_id = ? AND card_id = ?', alice, NERON);
+[s, r] = await call(A, 'POST', '/api/admin/self-card', { title: 'Néron' }); ok('un autre joueur la possède : confirmation avec les noms', s === 200 && r.needConfirm === true && r.holders.length >= 1 && await has(alice, NERON) === 0, J(r));
+[s, r] = await call(A, 'POST', '/api/admin/self-card', { title: 'Néron', confirm: true }); ok('après confirmation : Néron est dans la collection de l\'administrateur', s === 200 && r.ok && await has(alice, NERON) === 1, J(r));
+[s, r] = await call(A, 'POST', '/api/admin/self-card', { title: 'Néron', confirm: true }); ok('un second clic ne crée pas de doublon', r.already === true && await has(alice, NERON) === 1);
+[s, r] = await call(A, 'GET', '/api/album/page?sort=new'); ok('la carte apparaît dans la collection', JSON.stringify(r).includes('Néron'));
+await q('DELETE FROM inventory WHERE card_id = ? AND user_id <> ?', NERON, alice); await q('DELETE FROM inventory WHERE user_id = ? AND card_id = ?', alice, NERON);
+[s, r] = await call(A, 'POST', '/api/admin/self-card', { title: 'Néron' }); ok('personne ne la possède : donnée directement', s === 200 && r.ok === true && r.holders.length === 0 && await has(alice, NERON) === 1, J(r));
 done();
