@@ -15,6 +15,22 @@
     }
     throw new Error('Image trop lourde, même compressée : essaie une autre photo');
   }
+  /** ZIP sans compression (les JPEG sont déjà compressés) : [{ name, bytes: Uint8Array }] -> Blob. */
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  function makeZip(files) {
+    const enc = new TextEncoder(), parts = [], central = []; let off = 0;
+    for (const f of files) {
+      const name = enc.encode(f.name), crc = crc32(f.bytes), sz = f.bytes.length;
+      const lh = new DataView(new ArrayBuffer(30)); lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true); lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true); lh.setUint32(14, crc, true); lh.setUint32(18, sz, true); lh.setUint32(22, sz, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+      parts.push(new Uint8Array(lh.buffer), name, f.bytes);
+      const ch = new DataView(new ArrayBuffer(46)); ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true); ch.setUint16(12, 0, true); ch.setUint16(14, 0x21, true); ch.setUint32(16, crc, true); ch.setUint32(20, sz, true); ch.setUint32(24, sz, true); ch.setUint16(28, name.length, true); ch.setUint32(42, off, true);
+      central.push(new Uint8Array(ch.buffer), name); off += 30 + name.length + sz;
+    }
+    const csz = central.reduce((t, x) => t + x.length, 0), end = new DataView(new ArrayBuffer(22)); end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, csz, true); end.setUint32(16, off, true);
+    return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/zip' });
+  }
+  const fileName = (name, uid) => (String(name || 'joueur').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'joueur') + '-photo' + (uid ? '-' + uid : '') + '.jpg';
   const tile = (c, extra = '') => `<div class="nc-card ${c.isNew ? 'new' : ''} ${extra}"><div class="nc-img ${c.image ? '' : 'noimg'}" ${c.image ? `style="background-image:url('${esc(c.image)}')"` : ''}>${c.image ? '' : `<span>${esc((c.title || '?').slice(0, 2))}</span>`}</div><b>${esc(c.title)}</b>${c.isNew ? '<i>Nouvelle</i>' : ''}</div>`;
 
   /** Blocs affichés sous le calendrier : hotte, album, ma carte. */
@@ -109,7 +125,7 @@
     const stLabel = { pending: 'En attente', accepted: 'Acceptée', refused: 'Refusée' };
     const rows = shown.map(p => `<div class="nc-prow" data-uid="${p.uid}">
       <div class="nc-phead"><b>${esc(p.name)}</b><small>${when(p.ts)}</small></div>
-      <div class="nc-pbody"><div class="nc-thumb" data-photo="${p.uid}">Photo…</div><div class="nc-pform"><span class="pq-st ${{ pending: 'w', accepted: 'ok', refused: 'no' }[p.status]}">${stLabel[p.status]}${p.status === 'refused' && p.reason ? ' · ' + esc(p.reason) : ''}</span>
+      <div class="nc-pbody"><div class="nc-thumb" data-photo="${p.uid}" data-name="${esc(p.name)}">Photo…</div><div class="nc-pform"><span class="pq-st ${{ pending: 'w', accepted: 'ok', refused: 'no' }[p.status]}">${stLabel[p.status]}${p.status === 'refused' && p.reason ? ' · ' + esc(p.reason) : ''}</span>
         ${p.status === 'accepted' ? `<input type="text" class="nc-t" placeholder="Titre de l'article" maxlength="80" value="${esc(p.card?.title || '')}"><textarea class="nc-x" rows="5" placeholder="Article complet (collé depuis l'IA)">${esc(p.card?.extract || '')}</textarea>
           <div class="row"><label class="plain nc-file" style="flex:1">${p.card?.image ? 'Remplacer le dessin' : 'Dessin final (JPEG)'}<input type="file" accept="image/*" class="nc-art" hidden></label><button class="nc-save" style="flex:1">${p.card ? 'Mettre à jour' : 'Créer la carte'}</button></div>
           ${p.card ? '<button class="plain nc-rm" style="width:100%;margin-top:8px">Supprimer la carte</button>' : ''}<button class="plain nc-back" style="width:100%;margin-top:8px">Remettre en attente</button>`
@@ -124,6 +140,7 @@
       <h4 class="nc-h">Photos des joueurs (${d.photos.length})</h4>
       <p class="mut" style="margin:0 0 8px;font-size:12.5px">Visibles par toi seul. Date limite d'envoi : ${new Date(d.until).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Paris' })}, minuit. Envoi : <b>${d.open ? 'ouvert' : 'fermé'}</b>.</p>
       <button class="plain" id="nc-popen" style="width:100%;margin-bottom:10px">${d.open ? 'Fermer l\'envoi de photos' : 'Rouvrir l\'envoi de photos'}</button>
+      <button class="plain" id="nc-zip" style="width:100%;margin-bottom:10px" ${shown.length ? '' : 'disabled'}>Tout télécharger (.zip)</button>
       <div class="pq-tabs">${['pending', 'accepted', 'refused'].map(k => `<button data-pt="${k}" class="${k === photoTab ? 'on' : ''}">${{ pending: 'En attente', accepted: 'Acceptées', refused: 'Refusées' }[k]} (${cnt[k] || 0})</button>`).join('')}</div>
       ${rows || '<p class="mut">Aucune photo dans cet onglet.</p>'}
       ${d.orphans.length ? `<p class="mut" style="font-size:12.5px">Cartes sans photo : ${d.orphans.map(o => esc(o.title)).join(', ')}.</p>` : ''}</div>`;
@@ -131,8 +148,20 @@
     box.querySelector('#nc-give').onclick = safe(async () => { try { await gift(ctx, { day: 25 }); } finally { ctx.render?.(); } });
     box.querySelector('#nc-reset').onclick = safe(async () => { await api('/noel/gift/reset', {}); toast('Cadeau du 25 remis à zéro', 'ok'); });
     box.querySelectorAll('[data-art]').forEach(i => i.onchange = safe(async e => { const f = e.target.files[0]; if (!f) return; await api('/noel/card-art', { id: +i.dataset.art, data: await jpegFrom(f, 640) }); toast('Dessin enregistré', 'ok'); admin(box, ctx); }));
+    const blobs = new Map();   // uid -> { blob, name }
+    const grab = async uid => { if (blobs.has(uid)) return blobs.get(uid); const r = await fetch('/api/noel/photo-img/' + uid, { headers: { Authorization: 'Bearer ' + ctx.token() } }); if (!r.ok) throw new Error('Photo introuvable'); const blob = await r.blob(); blobs.set(uid, blob); return blob; };
     box.querySelectorAll('[data-photo]').forEach(async th => {
-      try { const r = await fetch('/api/noel/photo-img/' + th.dataset.photo, { headers: { Authorization: 'Bearer ' + ctx.token() } }); if (!r.ok) throw 0; const u = URL.createObjectURL(await r.blob()); th.innerHTML = `<a href="${u}" download="photo-${th.dataset.photo}.jpg"><img src="${u}" alt="Photo envoyée"></a>`; } catch { th.textContent = 'Photo introuvable'; }
+      try { const blob = await grab(th.dataset.photo), u = URL.createObjectURL(blob), fn = esc(fileName(th.dataset.name, ''));
+        th.innerHTML = `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="Photo envoyée"></a><div class="nc-dl"><a class="pq-btn" href="${u}" download="${fn}">Télécharger</a><a class="pq-btn" href="${u}" target="_blank" rel="noopener">Agrandir</a></div>`;
+      } catch { th.textContent = 'Photo introuvable'; }
+    });
+    const zipBtn = box.querySelector('#nc-zip');
+    if (zipBtn) zipBtn.onclick = safe(async () => {
+      const list = d.photos.filter(p => p.status === photoTab); if (!list.length) return toast('Aucune photo dans cet onglet');
+      zipBtn.disabled = true; zipBtn.textContent = 'Préparation…';
+      try { const files = []; for (const p of list) { const blob = await grab(p.uid); files.push({ name: fileName(p.name, p.uid), bytes: new Uint8Array(await blob.arrayBuffer()) }); }
+        const u = URL.createObjectURL(makeZip(files)), a = document.createElement('a'); a.href = u; a.download = `photos-noel-${photoTab}.zip`; document.body.append(a); a.click(); a.remove(); toast(`${files.length} photo${files.length > 1 ? 's' : ''} téléchargée${files.length > 1 ? 's' : ''}`, 'ok');
+      } finally { zipBtn.disabled = false; zipBtn.textContent = 'Tout télécharger (.zip)'; }
     });
     box.querySelector('#nc-popen').onclick = safe(async () => { await api('/noel/photos-open', { open: !d.open }); toast(d.open ? 'Envoi de photos fermé' : 'Envoi de photos rouvert', 'ok'); admin(box, ctx); });
     box.querySelectorAll('[data-pt]').forEach(b => b.onclick = () => { photoTab = b.dataset.pt; admin(box, ctx); });
@@ -148,5 +177,5 @@
       const rm = row.querySelector('.nc-rm'); if (rm) rm.onclick = safe(async () => { if (!(await ctx.ask('Supprimer cette carte ?', [], { text: 'Elle disparaît des collections.', ok: 'Supprimer' }))) return; await api('/noel/pcard', { uid, remove: true }); toast('Carte supprimée', 'ok'); admin(box, ctx); });
     });
   }
-  window.NoelCards = { mount, photo, gift, admin, jpegFrom };
+  window.NoelCards = { mount, photo, gift, admin, jpegFrom, makeZip, fileName };
 })();

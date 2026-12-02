@@ -2006,3 +2006,6 @@ body.nui .nu-noel small{font-size:11px;letter-spacing:.14em;text-transform:upper
 body.nui .nu-noelt{font-size:20px;line-height:1.2}
 body.nui .nu-noelrow{display:flex;align-items:center;gap:12px;width:100%;box-sizing:border-box;text-align:left;min-height:56px;padding:12px 14px;border-radius:var(--nu-rs);border:1px solid var(--line2);background:var(--panel2);color:inherit;font:inherit}
 body.nui .nu-noelrow .nu-ft{flex:1;min-width:0}body.nui .nu-noelrow b{display:block;font-size:16px}body.nui .nu-noelrow i{display:block;font-style:normal;font-size:13px;line-height:1.4;color:var(--gold2);margin-top:2px;overflow-wrap:anywhere}
+
+.nc-dl{display:flex;flex-direction:column;gap:6px;margin-top:8px}.nc-dl .pq-btn{min-height:40px;font-size:13px;padding:0 8px}
+.nc-pbody{grid-template-columns:112px minmax(0,1fr)}.nc-thumb img{width:112px}
