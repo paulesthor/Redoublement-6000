@@ -21,6 +21,7 @@ ok('un tir gagnant existe au niveau 1', !!win, J(win));
 // serveur : événement fermé, puis test admin
 Date.now = () => Date.parse('2026-12-05T10:00:00+01:00');
 let [s, r] = await call(B, 'GET', '/api/noel/snow'); ok('fermé : refusé', s === 403);
+await DB.prepare("INSERT INTO settings (key, value) VALUES ('noel_launch', '1') ON CONFLICT (key) DO UPDATE SET value = '1'").run();   // lancé le 1er décembre : pas de rattrapage de lancement tardif dans ce test
 await call(A, 'POST', '/api/noel/set', { on: true, scope: 'all' });
 [s, r] = await call(B, 'GET', '/api/noel/snow'); ok('niveau du jour = 5', s === 200 && r.n === 5 && r.used === 0 && r.level.n === 5, J(r).slice(0, 120));
 [s, r] = await call(B, 'GET', '/api/noel/snow?n=3'); ok('niveau d\'avant-hier refusé', s === 403);

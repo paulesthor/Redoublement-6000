@@ -38,6 +38,7 @@ await Promise.all([call(A, 'POST', '/api/noel/hotte', { n: 1 }), call(A, 'POST',
 ok('hotte : deux tirages simultanés avec les flocons d\'un seul, un seul passe', (await q("SELECT n FROM event_progress WHERE key = 'nl:flocons' AND user_id = ?", alice))[0].n === 0 && inv.length >= 1);
 
 console.log('— album de Noël');
+await q('DELETE FROM inventory WHERE user_id = ? AND card_id >= 90000000', alice);   // la hotte a pu donner les cinq cartes au hasard : on repart d'un album vide
 [s, r] = await call(A, 'POST', '/api/albums/noel/claim', {}); ok('album : récompense refusée tant qu\'il manque des cartes', s === 400, J(r));
 for (const id of Object.values(NCARD).slice(0, 5)) await q('INSERT INTO inventory (user_id, card_id, qty, acquired, rar, sh, skey, nk, fav) VALUES (?,?,1,1,5,0,5000001000,?,0) ON CONFLICT DO NOTHING', alice, id, 'x');
 const c0 = (await q('SELECT coins FROM users WHERE id = ?', alice))[0].coins;
