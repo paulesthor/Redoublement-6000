@@ -19,7 +19,7 @@ const store = {
     document.cookie = 'wm_token=; max-age=0; path=/';
   },
 };
-const BUILD = '11.22';   // numéro de build de l'interface (affiché en bas du profil)
+const BUILD = '11.23';   // numéro de build de l'interface (affiché en bas du profil)
 // journal discret (40 derniers évènements) : sert à comprendre un écran blanc ou un rechargement ; visible en touchant 5 fois la ligne « Build » du profil
 const LOADED = new Date();
 const hms = d => d.toLocaleTimeString('fr-FR');
@@ -3137,6 +3137,22 @@ function noelAnnounce(then) {
     $('#nl-news-ok').onclick = close; m.onclick = e => { if (e.target === m) close(); };
   }).catch(() => then());
 }
+/** Annonce de la Surprise de Noël (envoi facultatif d'une photo) : une seule fois, seulement si l'envoi est ouvert et que le joueur n'a encore rien envoyé. Le but (les cartes) n'est jamais annoncé. */
+function noelPhotoAnnounce(then) {
+  let seen = true; try { seen = localStorage.getItem('wm_news_photo') === '1'; } catch { /* stockage indisponible : on n'insiste pas */ }
+  const p = me?.noelp;
+  if (seen || !me?.noel || !p || !p.open || p.status || me.maintenance || $('#modal').hidden === false) return then();
+  const m = $('#modal'); m.hidden = false;
+  m.innerHTML = `<div class="recapsheet nl-news" role="dialog" aria-label="Surprise de Noël"><small class="nl-kick">NOËL · NOTE DE SERVICE DU PÔLE NORD S.A.</small><h2>Le Père Noël cherche une tête</h2>
+    <p>Chers collaborateurs, le Père Noël prépare quelque chose et il lui manque une tête. La vôtre ferait l'affaire, faute de mieux.</p>
+    <p><b>Article 1.</b> Envoyer une photo est <b>facultatif</b>. Ceux qui n'envoient rien ne seront pas fichés. Pas plus que d'habitude.</p>
+    <p><b>Article 2.</b> Les photos sont examinées par l'administrateur, seul à les voir, et il a l'air fiable. Les autres joueurs ne verront jamais votre photo d'origine. Elle sera retouchée sans scrupules.</p>
+    <p><b>Article 3.</b> Date limite : <b>mercredi 9 décembre, à minuit</b>. Après, le Père Noël ferme boutique et ne rouvre pas.</p>
+    <p class="nl-sign">Le Père Noël vous remercie de votre dévouement. Il ne vous rembourse pas.</p>
+    <div class="pq-two"><button class="ic-go" id="nl-ph-go">Participer</button><button class="plain" id="nl-ph-no">Non merci, patron</button></div></div>`;
+  const close = go => { try { localStorage.setItem('wm_news_photo', '1'); } catch { /* ignoré */ } m.hidden = true; m.innerHTML = ''; if (go) { window.__nlGoPhoto = true; tab = 'noelcal'; render(); } else then(); };
+  $('#nl-ph-go').onclick = () => close(true); $('#nl-ph-no').onclick = () => close(false); m.onclick = e => { if (e.target === m) close(false); };
+}
 /** Communiqué : fin de la propriété privée (cartes d'album non uniques, heure collective). Une seule fois par joueur. */
 function collectifScreen(then) {
   let seen = true; try { seen = localStorage.getItem('wm_news_collectif') === '1'; } catch { /* stockage indisponible : on n'insiste pas */ }
@@ -3466,7 +3482,7 @@ async function start() {
     const daily0 = () => { if (me.daily && $('#modal').hidden && !game) dailyModal(); };
     // à partir du 25 décembre : la visite du Petit Jésus (une seule fois par joueur), avant la récompense du jour
     const gift = () => { if (Date.now() < Date.parse('2026-12-25T00:00:00+01:00') || game) return daily0(); api('/noel/gift').then(async g => { if (g.available && !g.claimed && $('#modal').hidden) { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.gift(ncCtx()); } daily0(); }).catch(daily0); };
-    const daily = () => game ? daily0() : noelAnnounce(gift);   // à l'ouverture : annonce du calendrier de Noël (une fois), puis le cadeau du 25, puis la récompense du jour
+    const daily = () => game ? daily0() : noelAnnounce(() => noelPhotoAnnounce(gift));   // à l'ouverture : annonce du calendrier de Noël (une fois), puis le cadeau du 25, puis la récompense du jour
     const next = () => { if (!recapScreen(daily) && !resetScreen(daily) && !seasonReveal(daily) && !newsScreens(daily)) daily(); };
     if (!game && !sanctionScreen(next)) next();
   }, 900);

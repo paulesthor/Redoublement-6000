@@ -36,6 +36,7 @@ import { AUDIT } from './nui-audit.mjs';
 const th = p => p.evaluate(() => document.documentElement.dataset.theme);
 globalThis.__NOEL_LEGACY = false;   // comportement réel : calendrier ouvert à tous, photo facultative, « le reste » fermé
 // Accueil de la nouvelle interface : un bloc « Noël » avec les deux accès (calendrier de l'Avent, Surprise de Noël).
+await call(A, 'POST', '/api/commu/set', { on: false, scope: 'admin' });   // l'événement communiste de mes données de test n'a rien à faire dans ces captures
 let p = await mkT(B, { wm_ussr_ui: '0' });
 
 const home = async () => { await p.evaluate(async () => { await refreshMe(); tab = 'packs'; await render(); }); await p.waitForSelector('.nu-noel', { timeout: 8000 }); await p.waitForTimeout(500); };
@@ -63,6 +64,28 @@ await home(); await p.click('#noel-photo'); await p.waitForSelector('#pq', { tim
 ok('« Surprise de Noël » ouvre le calendrier, directement sur le bloc photo', await p.evaluate(() => { const r = document.querySelector('#nl-photo').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; }));
 await DB.prepare("INSERT INTO settings (key, value) VALUES ('noel_photos', 'off') ON CONFLICT (key) DO UPDATE SET value = 'off'").run(); await home();
 ok('envoi de photos fermé : seul le calendrier reste dans le bloc Noël', !!(await p.$('#noel-open')) && !(await p.$('#noel-photo')));
+await DB.prepare("DELETE FROM settings WHERE key = 'noel_photos'").run();
+// annonce de la Surprise de Noël (écran de mise à jour)
+await p.evaluate(async () => { document.querySelector('#modal').hidden = true; document.querySelector('#modal').innerHTML = ''; await refreshMe(); tab = 'packs'; await render(); });
+const showPhoto = async () => { await p.evaluate(() => { const m = document.querySelector('#modal'); m.hidden = true; m.innerHTML = ''; localStorage.removeItem('wm_news_photo'); window.__f = 0; noelPhotoAnnounce(() => { window.__f++; }); }); await p.waitForTimeout(300); };
+await showPhoto();
+const pt = await p.textContent('#modal');
+ok('annonce photo : titre, trois articles, date limite, humour noir, sans le mot « carte »', /Le Père Noël cherche une tête/.test(pt) && /Article 1/.test(pt) && /Article 2/.test(pt) && /Article 3/.test(pt) && /mercredi 9 décembre/.test(pt) && /il a l'air fiable/.test(pt) && !/carte/i.test(pt), pt.slice(0, 160));
+ok('annonce photo : dit que la photo est facultative et qu\'elle ne sera jamais montrée aux autres joueurs', /facultatif/.test(pt) && /ne verront jamais votre photo d'origine/.test(pt));
+for (const [w, h] of [[390, 844], [320, 568]]) { await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(250); const iss = await p.evaluate(() => { const sh = document.querySelector('.nl-news'), r = sh.getBoundingClientRect(), bad = []; if (r.left < -1 || r.right > innerWidth + 1) bad.push('hors écran'); if (sh.scrollWidth > sh.clientWidth + 1) bad.push('débordement'); sh.querySelectorAll('button').forEach(b => { const q = b.getBoundingClientRect(); if (q.height < 43) bad.push('bouton trop petit'); if (q.right > r.right + 1 || q.left < r.left - 1) bad.push('bouton hors feuille'); }); return bad; }); ok(`annonce photo (${w} px) : rien ne déborde, boutons utilisables`, iss.length === 0, J(iss)); await p.screenshot({ path: SHT + `annonce-photo-${w}.png` }); }
+await p.setViewportSize({ width: 390, height: 844 });
+await p.click('#nl-ph-no'); await p.waitForTimeout(200);
+ok('« Non merci, patron » ferme, mémorise et continue la suite', await p.evaluate(() => document.querySelector('#modal').hidden && localStorage.getItem('wm_news_photo') === '1' && window.__f === 1));
+await p.evaluate(() => noelPhotoAnnounce(() => { window.__f++; })); await p.waitForTimeout(200);
+ok('annonce photo : jamais deux fois', await p.evaluate(() => document.querySelector('#modal').hidden && window.__f === 2));
+await showPhoto(); await p.click('#nl-ph-go'); await p.waitForSelector('#pq', { timeout: 6000 }); await p.waitForTimeout(500);
+ok('« Participer » ouvre le calendrier sur le bloc photo', await p.evaluate(() => { const r = document.querySelector('#nl-photo').getBoundingClientRect(); return document.querySelector('#modal').hidden && r.top < innerHeight && r.bottom > 0; }));
+await DB.prepare("INSERT INTO noel_photos (user_id, data, ts, status) VALUES (?, 'x', ?, 'pending') ON CONFLICT (user_id) DO UPDATE SET status = 'pending'").bind(bobId, Date.now()).run();
+await p.evaluate(async () => { await refreshMe(); }); await showPhoto();
+ok('déjà une photo envoyée : l\'annonce ne s\'affiche pas', await p.evaluate(() => document.querySelector('#modal').hidden && window.__f === 1));
+await DB.prepare("DELETE FROM noel_photos WHERE user_id = ?").bind(bobId).run();
+await DB.prepare("INSERT INTO settings (key, value) VALUES ('noel_photos', 'off') ON CONFLICT (key) DO UPDATE SET value = 'off'").run(); await p.evaluate(async () => { await refreshMe(); }); await showPhoto();
+ok('envoi fermé : l\'annonce ne s\'affiche pas', await p.evaluate(() => document.querySelector('#modal').hidden && window.__f === 1));
 await DB.prepare("DELETE FROM settings WHERE key = 'noel_photos'").run();
 ok('aucune erreur JS', p.errs.length === 0, J(p.errs));
 process.exit(0);
