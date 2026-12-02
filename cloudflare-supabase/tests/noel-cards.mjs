@@ -12,9 +12,9 @@ const flo = (uid, n) => DB.prepare("INSERT INTO event_progress (key, user_id, n)
 
 console.log('— calendrier : mêmes cadeaux, dates mélangées');
 { const { DOORS: D } = await import('../src/noel.js'), coins = D.map(o => o.coins), packs = D.map(o => o.packs);
-  ok('les 24 cadeaux sont toujours les mêmes (même total de pièces et de paquets)', coins.reduce((t, x) => t + x, 0) === 1160 && packs.reduce((t, x) => t + x, 0) === 18, coins.reduce((t, x) => t + x, 0) + ' / ' + packs.reduce((t, x) => t + x, 0));
-  ok('la date des cadeaux est mélangée (plus l\'ordre d\'origine)', coins.join() !== [20, 20, 25, 25, 30, 45, 30, 30, 35, 35, 40, 60, 40, 45, 45, 50, 50, 80, 55, 55, 60, 65, 70, 150].join());
-  ok('le gros lot (150 pièces, 5 paquets) tombe entre le 18 et le 24', D.findIndex(o => o.coins === 150 && o.packs === 5) >= 17);
+  ok('les 24 cadeaux sont toujours les mêmes (même total de pièces et de paquets)', coins.reduce((t, x) => t + x, 0) === 2420 && packs.reduce((t, x) => t + x, 0) === 36, coins.reduce((t, x) => t + x, 0) + ' / ' + packs.reduce((t, x) => t + x, 0));
+  ok('la date des cadeaux est mélangée (plus l\'ordre d\'origine)', coins.join() !== [40, 40, 50, 50, 60, 90, 60, 60, 70, 70, 80, 120, 80, 90, 90, 100, 100, 160, 110, 110, 120, 130, 140, 400].join());
+  ok('le gros lot (400 pièces, 10 paquets) tombe entre le 18 et le 24', D.findIndex(o => o.coins === 400 && o.packs === 10) >= 17);
   ok('les textes restent liés au jour (porte 24 : « La grande porte »)', /grande porte/.test(D[23].text) && /moitié/.test(D[11].text));
   ok('chaque porte garde un cadeau', D.every(o => o.coins > 0)); }
 

@@ -3,7 +3,7 @@
 Tout dépend de l'ouverture de l'événement pour le joueur (`Administration → Noël → Ouvrir pour moi seul`). Tant que c'est « moi seul », aucun joueur ne voit ni l'album, ni la hotte, ni l'envoi de photo.
 
 ## Calendrier
-Les 24 cadeaux sont les mêmes, mais leur jour est mélangé (graine fixe, donc identique pour tous). Les textes restent liés au jour (la « grande porte » est toujours la 24). Le gros lot (150 pièces et 5 paquets) tombe toujours entre le 18 et le 24.
+Les 24 cadeaux sont les mêmes, mais leur jour est mélangé (graine fixe, donc identique pour tous). Les textes restent liés au jour (la « grande porte » est toujours la 24). Le gros lot (400 pièces et 10 paquets) tombe toujours entre le 18 et le 24.
 
 ## Album de Noël
 Cinq cartes légendaires : renne, sapin, Jésus, Marie, Noah. Récompense : 5 000 pièces. Les identifiants (90 000 001 et suivants) sont hors de la plage des vrais articles (le plus grand est 17 639 866) et sous le décalage des cartes shiny (100 000 000). Elles ne sortent jamais d'un paquet : on les obtient à la hotte.

@@ -9,8 +9,8 @@ import { installNoelCards } from './noel-cards.js';
 
 export const NOEL = { START: Date.parse('2026-12-01T00:00:00+01:00'), END: Date.parse('2026-12-25T18:00:00+01:00'), DOORS: 24 };
 // Récompenses PROVISOIRES (à équilibrer avec le reste de l'événement) : wikibidou du jeu normal et paquets du jeu normal.
-const COINS = [20, 20, 25, 25, 30, 45, 30, 30, 35, 35, 40, 60, 40, 45, 45, 50, 50, 80, 55, 55, 60, 65, 70, 150];
-const PACKS = [1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 2, 0, 0, 1, 0, 1, 2, 0, 1, 0, 0, 1, 5];
+const COINS = [40, 40, 50, 50, 60, 90, 60, 60, 70, 70, 80, 120, 80, 90, 90, 100, 100, 160, 110, 110, 120, 130, 140, 400];
+const PACKS = [2, 0, 0, 2, 0, 2, 0, 2, 0, 0, 2, 4, 0, 0, 2, 0, 2, 4, 0, 2, 0, 0, 2, 10];
 const TEXTS = [
   'Le Père Noël te souhaite la bienvenue dans l\'entreprise. Il te rappelle que le bonheur est facultatif, la productivité non.',
   'Une prime d\'ancienneté d\'une journée. Le service des ressources humaines a failli se tromper et t\'en donner deux.',

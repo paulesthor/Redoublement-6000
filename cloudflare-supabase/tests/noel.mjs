@@ -8,7 +8,9 @@ const A = await mk('Alice'); await DB.prepare("UPDATE users SET is_admin = 1 WHE
 const bal = async n => (await q("SELECT coins, pack_stock FROM users WHERE name = ?", n))[0];
 ok('24 portes, un texte et une récompense chacune', DOORS.length === 24 && DOORS.every(o => o.text.length > 30 && o.coins > 0));
 // jour du calendrier selon la date (heure de Paris)
-const real = Date.now; const at = iso => { const t = Date.parse(iso); Date.now = () => t; const v = doorToday(); Date.now = real; return v; };
+const real = Date.now, avant = () => Date.parse('2026-11-20T12:00:00+01:00');   // « avant le 1er décembre » : date figée, pour que le test ne dépende pas du jour où on le lance
+Date.now = avant;
+const at = iso => { const t = Date.parse(iso); Date.now = () => t; const v = doorToday(); Date.now = avant; return v; };
 ok('avant le 1er décembre : aucune porte', at('2026-11-30T23:30:00+01:00') === 0);
 ok('1er décembre à minuit : porte 1', at('2026-12-01T00:00:30+01:00') === 1);
 ok('le 12 : porte 12', at('2026-12-12T15:00:00+01:00') === 12);
