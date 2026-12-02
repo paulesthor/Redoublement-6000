@@ -1996,3 +1996,6 @@ html[data-theme=light] .nu-prev,html[data-theme=beige] .nu-prev{filter:invert(1)
 .pq-st{display:inline-flex;align-items:center;padding:5px 11px;border-radius:999px;font-size:12px;font-weight:700;letter-spacing:.03em}.pq-st.w{background:#3a2f12;color:#ffd37a;border:1px solid #ffd37a88}.pq-st.ok{background:#12351f;color:#7ee3a0;border:1px solid #7ee3a088}.pq-st.no{background:#3a1616;color:#ff9a9a;border:1px solid #ff9a9a88}
 .pq-rs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 8px}.pq-rs span{font-size:12px;padding:6px 10px;border-radius:999px;border:1px solid var(--line2);color:#cfcfd8;cursor:pointer}.pq-rs span.on{border-color:#ff9a9a;color:#ff9a9a}
 .pq-tabs{display:flex;gap:8px;margin:0 0 12px}.pq-tabs button{flex:1;padding:10px 4px;border-radius:10px;border:1px solid var(--line2);background:transparent;color:#cfcfd8;font-weight:600;font-size:13px}.pq-tabs button.on{background:#f1ede4;color:#14141d;border-color:transparent}
+
+.evcard.noel{border-color:#e8c35a66;background:#143a24}.evcard.noel p,.evcard.noel small{color:#f4ead0cc}.evcard.noel>button{flex:none;align-self:center;max-width:42%;white-space:normal}
+.evcard.noel{flex-wrap:wrap}.evcard.noel .grow{flex:1 1 0}.evcard.noel>button{flex:1 1 100%;max-width:none;align-self:stretch}

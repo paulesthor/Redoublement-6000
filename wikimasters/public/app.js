@@ -19,7 +19,7 @@ const store = {
     document.cookie = 'wm_token=; max-age=0; path=/';
   },
 };
-const BUILD = '11.20';   // numéro de build de l'interface (affiché en bas du profil)
+const BUILD = '11.21';   // numéro de build de l'interface (affiché en bas du profil)
 // journal discret (40 derniers évènements) : sert à comprendre un écran blanc ou un rechargement ; visible en touchant 5 fois la ligne « Build » du profil
 const LOADED = new Date();
 const hms = d => d.toLocaleTimeString('fr-FR');
@@ -2254,7 +2254,7 @@ views.themepacks = async v => {
 // ---------- événements surprise ----------
 const cdLong = ms => { const m = Math.max(0, Math.ceil(ms / 60000)); return m >= 1440 ? `${Math.floor(m / 1440)} j ${Math.floor(m % 1440 / 60)} h` : m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`; };
 views.events = async v => {
-  const d = await api('/events');
+  const d = await api('/events'), nl = me.noel ? await api('/noel').catch(() => null) : null;
   const dayFmt = t => new Date(t).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   const bursts = d.bursts.length ? d.bursts.map(b => `<div class="panel evcard ${b.kind}"><span class="ae">${b.emoji}</span><div class="grow"><b>${esc(b.name)}</b><p class="mut">${esc(b.desc)}</p><small>Se termine dans <b>${cdLong(b.end - Date.now())}</b></small></div>
       ${b.kind === 'album' ? '<button data-go="albums">Voir l\'album</button>' : b.kind === 'theme' ? '<button data-go="themepacks">Paquets du jour</button>' : ''}</div>`).join('')
@@ -2279,8 +2279,13 @@ views.events = async v => {
       <small class="mut">🎁 À la fin, le vainqueur remporte <b>une légendaire secrète</b> parmi les 1 000 pages les plus vues de Wikipédia, dévoilée en direct. Aucun indice avant.</small><br>
       <small class="mut">Récompenses : 1er ${rewardChips(s.rewards[0])} · 2e ${rewardChips(s.rewards[1])} · 3e ${rewardChips(s.rewards[2])} · dès ${s.part.min} points ${rewardChips({ c: s.part.c, p: s.part.p })}</small>
       ${s.prev && s.prev.reward ? `<div class="evprev"><b>${esc(s.prev.name)} terminée</b> : ${fmt(s.prev.points)} points, ${s.prev.rank}${s.prev.rank === 1 ? 'er' : 'e'} · ${rewardChips(s.prev.reward)} ${s.prev.claimed ? '<span class="evok">✓</span>' : `<button id="ev-s" data-idx="${s.prev.idx}">Récupérer</button>`}</div>` : ''}</div></div>`;
-  v.innerHTML = `${pageHead('Événements', 'Des surprises à tout moment : reste attentif !')}<h3 class="sec">En ce moment</h3>${bursts}<h3 class="sec">Toujours en cours</h3>${wBar}${hBar}${gBar}${sBar}`;
+  // Noël : le calendrier de l'Avent et, tant que l'envoi est ouvert, la « Surprise de Noël » (photo facultative, dont le but n'est jamais annoncé)
+  const noelUntil = nl?.photos?.until ? new Date(nl.photos.until).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Paris' }) : '';
+  const noelCards = nl?.on ? `<div class="panel evcard noel"><span class="ae">🎄</span><div class="grow"><b>Calendrier de l'Avent</b><p class="mut">Une porte par jour jusqu'au 24 décembre : des wikibidou, des paquets, parfois un peu des deux. Une porte se récupère le jour même ou le lendemain.</p><small>${nl.opened} porte${nl.opened > 1 ? 's' : ''} ouverte${nl.opened > 1 ? 's' : ''} sur ${nl.total}</small></div><button data-go="noelcal">Ouvrir le calendrier</button></div>${nl.photos?.open ? `<div class="panel evcard noel"><span class="ae">🎁</span><div class="grow"><b>Surprise de Noël</b><p class="mut">Le Père Noël prépare quelque chose et il lui manque une tête. Si tu veux participer, envoie-lui une photo de toi. C'est facultatif.</p><small>Date limite : <b>${esc(noelUntil)}, à minuit</b></small></div><button id="ev-noel-photo">Participer</button></div>` : ''}` : '';
+  const noelBursts = noelCards && !d.bursts.length ? '' : bursts;
+  v.innerHTML = `${pageHead('Événements', 'Des surprises à tout moment : reste attentif !')}<h3 class="sec">En ce moment</h3>${noelCards}${noelBursts}<h3 class="sec">Toujours en cours</h3>${wBar}${hBar}${gBar}${sBar}`;
   v.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { tab = b.dataset.go; markTab(); render(); });
+  $('#ev-noel-photo')?.addEventListener('click', () => { window.__nlGoPhoto = true; tab = 'noelcal'; markTab(); render(); });
   const claim = (sel, path, body) => $(sel)?.addEventListener('click', safe(async () => { $(sel).disabled = true; const r = await api(path, body); toast(`+${r.reward.c ? r.reward.c + ' pièces' : ''}${r.reward.c && r.reward.p ? ' et ' : ''}${r.reward.p ? r.reward.p + ' paquet' + (r.reward.p > 1 ? 's' : '') : ''} !`); await refreshMe(); render(); }));
   claim('#ev-w', '/events/weekly/claim', {}); claim('#ev-g', '/events/goal/claim', { id: g?.id }); if ($('#ev-s')) claim('#ev-s', '/events/season/claim', { idx: +$('#ev-s').dataset.idx });
 };
@@ -2789,7 +2794,7 @@ views.noelcal = async v => {
     <div id="nl-photo"></div>
     <div id="nl-extra"></div>
     <p class="mut" style="text-align:center;font-size:12.5px;padding:10px 16px">Une porte s'ouvre le jour même, ou le lendemain au plus tard. Passé ce délai, elle reste fermée pour de bon : le Père Noël ne fait pas de rattrapage.</p>`;
-  (async () => { try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.photo($('#nl-photo'), { ...ncCtx(), name: me.name }); } catch { /* le bloc photo est facultatif */ } })();
+  (async () => { try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.photo($('#nl-photo'), { ...ncCtx(), name: me.name }); if (window.__nlGoPhoto) { window.__nlGoPhoto = false; $('#nl-photo')?.scrollIntoView({ block: 'start' }); } } catch { /* le bloc photo est facultatif */ } })();
   if (n.extras) (async () => { try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.mount($('#nl-extra'), ncCtx()); } catch { /* les blocs de cartes sont facultatifs */ } })();
   $('#sg-open')?.addEventListener('click', safe(async () => { if (!window.SnowGame) { await loadScript('/snowphys.js'); await loadScript('/snowgame.js'); } await window.SnowGame.open({ n: n.today, day: sim || undefined, api, toast, onClose: () => render() }); }));
   $('#el-open')?.addEventListener('click', safe(async () => { if (!window.ElfGame) { await loadScript('/elfsim.js'); await loadScript('/elfgame.js'); } await window.ElfGame.open({ n: n.today, day: sim || undefined, api, toast, onClose: () => render() }); }));

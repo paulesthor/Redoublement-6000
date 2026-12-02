@@ -48,6 +48,14 @@ const over = await p.evaluate(() => document.documentElement.scrollWidth > docum
 await p.screenshot({ path: SHT + 'split-calendrier.png' });
 await p.evaluate(async () => { tab = 'albums'; await render(); }); await p.waitForTimeout(700);
 ok('albums : pas d\'album de Noël pour un joueur', !/Noël/.test(await p.textContent('#view')));
+await p.evaluate(async () => { tab = 'events'; await render(); }); await p.waitForTimeout(1000);
+ok('écran Événements : le calendrier de l\'Avent est présent', /Calendrier de l'Avent/.test(await p.textContent('#view')) && !!(await p.$('.evcard.noel [data-go=noelcal]')));
+ok('écran Événements : la « Surprise de Noël » est présente, sans le mot « carte », avec la date limite', /Surprise de Noël/.test(await p.textContent('#view')) && !/carte de noël/i.test(await p.textContent('.evcard.noel:nth-of-type(2)').catch(() => '')) && /mercredi 9 décembre/.test(await p.textContent('#view')));
+const evover = await p.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1); ok('écran Événements : aucun débordement', !evover);
+await p.screenshot({ path: SHT + 'split-evenements.png' });
+await p.click('#ev-noel-photo'); await p.waitForSelector('#pq', { timeout: 6000 }); await p.waitForTimeout(600);
+ok('« Participer » ouvre le calendrier et amène au bloc photo', await p.evaluate(() => { const r = document.querySelector('#nl-photo').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; }));
+await p.evaluate(async () => { tab = 'events'; await render(); }); await p.waitForSelector('.evcard.noel [data-go=noelcal]'); await p.click('.evcard.noel [data-go=noelcal]'); await p.waitForSelector('.nl-grid'); ok('« Ouvrir le calendrier » ouvre le calendrier', true);
 // l'administrateur voit d'abord comme un joueur (calendrier seul), puis tout avec l'aperçu
 let pa = await mkT(A, { wm_ussr_ui: '0', wm_noel_day: '9' });
 await pa.evaluate(async () => { await refreshMe(); tab = 'noelcal'; await render(); }); await pa.waitForSelector('.nl-grid'); await pa.waitForTimeout(900);
