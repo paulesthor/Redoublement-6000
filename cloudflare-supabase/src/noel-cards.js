@@ -8,6 +8,7 @@ export const PCARD_BASE = 91000000;                       // carte d'un joueur =
 export const HOTTE_COST = 60;                             // flocons par tirage
 export const GIFT_DAY = '2026-12-25';
 export const PHOTO_END = Date.parse('2026-12-09T23:59:59+01:00');   // date limite d'envoi des photos : mercredi 9 décembre, minuit (heure de Paris)
+export const PHOTO_MAX = 1200000;   // taille maximale d'une photo envoyée (caractères base64, environ 900 Ko) : le téléphone compresse toute seule les plus grosses
 const REASONS = ['Visage pas visible', 'Photo floue', 'Contenu inapproprié'];
 const RENDER_ART = id => `/api/noel/card/${id}`;
 const ART = {
@@ -128,7 +129,7 @@ export function installNoelCards(d, h) {
     if (Date.now() > PHOTO_END && !user.is_admin) bad('La date limite est dépassée : le Père Noël a fermé boutique.', 403);
     if (body.consent !== true) bad('Il faut accepter les conditions pour envoyer ta photo', 400);
     const data = String(body.data || '');
-    if (data.length > 330000 || !isJpeg64(data)) bad('Photo invalide : JPEG de 250 Ko au plus', 400);
+    if (data.length > PHOTO_MAX || !isJpeg64(data)) bad('Photo invalide : un JPEG d\'environ 900 Ko au plus (l\'appli le compresse toute seule)', 400);
     await run(env, "INSERT INTO noel_photos (user_id, data, ts, status, reason, reviewed) VALUES (?,?,?,'pending',NULL,NULL) ON CONFLICT (user_id) DO UPDATE SET data = excluded.data, ts = excluded.ts, status = 'pending', reason = NULL, reviewed = NULL", user.id, data, now());
     return { ok: true, status: 'pending' };
   });

@@ -2281,7 +2281,9 @@ async function api(req, env0, ctx, url) {
       if (end) bad(`Tes dépenses sont suspendues jusqu'au ${new Date(end).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris', weekday: 'long', day: 'numeric', month: 'long' })}. T'avais qu'à pas tricher.`, 403);
     }
     if (req.method === 'POST') {
-      if (+req.headers.get('content-length') > 250000) bad('Requête trop volumineuse', 413);
+      // 250 Ko pour toutes les routes, sauf les envois d'images de Noël (photos des joueurs, dessins, têtes de l'Atelier) : jusqu'à 1,5 Mo (le téléphone compresse, mais une belle photo reste lourde)
+      const bigBody = /^\/api\/noel\/(photo|card-art|pcard|atel\/head)$/.test(url.pathname);
+      if (+req.headers.get('content-length') > (bigBody ? 1500000 : 250000)) bad('Requête trop volumineuse', 413);
       try { body = await req.json(); } catch { body = {}; }
     }
     out = await r.fn({ env, ctx, user, params, body, req, query: url.searchParams, origin: url.origin });

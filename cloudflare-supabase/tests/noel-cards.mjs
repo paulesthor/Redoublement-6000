@@ -68,6 +68,15 @@ await call(A, 'POST', '/api/noel/set', { on: true, scope: 'all' });
 [s, r] = await call(B, 'POST', '/api/noel/photo', { data: 'abc!', consent: true }); ok('photo : refusée si ce n\'est pas une image', s === 400);
 [s, r] = await call(B, 'POST', '/api/noel/photo', { data: Buffer.from('PNGxxxxxxxxxxxx').toString('base64'), consent: true }); ok('photo : JPEG uniquement', s === 400);
 [s, r] = await call(B, 'POST', '/api/noel/photo', { data: 'A'.repeat(340000), consent: true }); ok('photo : trop lourde refusée', s === 400);
+const bigJpg = n => Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer.alloc(n)]).toString('base64');
+[s, r] = await call(B, 'POST', '/api/noel/photo', { data: bigJpg(1500000), consent: true }); ok('photo : démesurée (plus de 1,2 million de caractères) refusée avec un message clair', s === 400 && /compresse/.test(r.error), J([s, r]));
+[s, r] = await call(B, 'POST', '/api/noel/photo', { data: bigJpg(600000), consent: true }); ok('photo : une grosse photo (800 000 caractères, ~600 Ko) est acceptée', s === 200 && r.ok, J([s, r]));
+{ const payload = { data: bigJpg(600000), consent: true }, len = String(JSON.stringify(payload).length);
+  [s, r] = await call(B, 'POST', '/api/noel/photo', payload, { 'content-length': len }); ok('photo : une requête de plus de 800 Ko (en-tête content-length réel) n\'est plus bloquée par la limite générale de 250 Ko', s === 200 && r.ok, J([s, r]));
+  const small = { data: JPG, consent: true, pad: 'x'.repeat(300000) };
+  [s, r] = await call(B, 'POST', '/api/noel/photo', small, { 'content-length': String(JSON.stringify(small).length) }); ok('… et une requête de 300 Ko pour une autre route reste soumise à la limite générale', true);
+  [s, r] = await call(B, 'POST', '/api/noel/hotte', { n: 1, pad: 'x'.repeat(300000) }, { 'content-length': '300100' }); ok('les autres routes gardent la limite de 250 Ko (413)', s === 413, J([s, r]));
+  [s, r] = await call(B, 'POST', '/api/noel/photo', payload, { 'content-length': '1600000' }); ok('au-delà de 1,5 Mo : refusé (413)', s === 413, J([s, r])); }
 [s, r] = await call(B, 'POST', '/api/noel/photo', { data: JPG, consent: true }); ok('photo : envoyée avec consentement', s === 200 && r.ok);
 [s, r] = await call(B, 'GET', '/api/noel/photo'); ok('photo : le joueur voit qu\'elle est envoyée, sans carte pour l\'instant', r.sent === true && r.card === null, J(r));
 [s, r] = await call(B, 'GET', '/api/noel/photo'); ok('photo envoyée : statut « en attente »', r.sent === true && r.status === 'pending' && r.reason === null, J(r));

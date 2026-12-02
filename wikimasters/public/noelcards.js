@@ -5,16 +5,15 @@
   const REDUCED = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
 
   /** Redimensionne une image choisie sur le téléphone et la renvoie en JPEG (base64 sans préfixe) de moins de 250 Ko. */
-  async function jpegFrom(file, max = 800) {
-    const img = await new Promise((ok, no) => { const im = new Image(), u = URL.createObjectURL(file); im.onload = () => { URL.revokeObjectURL(u); ok(im); }; im.onerror = () => no(new Error('Image illisible')); im.src = u; });
-    let side = max;
-    for (let tries = 0; tries < 6; tries++) {
-      const k = Math.min(1, side / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  /** Redimensionne et compresse une image choisie sur le téléphone en JPEG (base64 sans préfixe) de moins de `limit` caractères : on réduit d'abord la qualité, puis la taille, jusqu'à ce que ça passe. Toute photo, même énorme, est acceptée. */
+  async function jpegFrom(file, max = 800, limit = 320000) {
+    const img = await new Promise((ok, no) => { const im = new Image(), u = URL.createObjectURL(file); im.onload = () => { URL.revokeObjectURL(u); ok(im); }; im.onerror = () => no(new Error('Image illisible : essaie une autre photo')); im.src = u; });
+    for (const side of [max, max * 0.8, max * 0.64, max * 0.5, max * 0.4, max * 0.3]) {
+      const k = Math.min(1, side / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-      for (const q of [0.85, 0.75, 0.65, 0.55]) { const d = c.toDataURL('image/jpeg', q).split(',')[1]; if (d.length <= 320000) return d; }
-      side = Math.round(side * 0.8);
+      for (const q of [0.85, 0.75, 0.65, 0.55, 0.45, 0.35]) { const d = c.toDataURL('image/jpeg', q); if (!d.startsWith('data:image/jpeg')) throw new Error('Ce navigateur ne sait pas compresser en JPEG : essaie un autre navigateur'); const b64 = d.split(',')[1]; if (b64.length <= limit) return b64; }
     }
-    throw new Error('Image trop lourde');
+    throw new Error('Image trop lourde, même compressée : essaie une autre photo');
   }
   const tile = (c, extra = '') => `<div class="nc-card ${c.isNew ? 'new' : ''} ${extra}"><div class="nc-img ${c.image ? '' : 'noimg'}" ${c.image ? `style="background-image:url('${esc(c.image)}')"` : ''}>${c.image ? '' : `<span>${esc((c.title || '?').slice(0, 2))}</span>`}</div><b>${esc(c.title)}</b>${c.isNew ? '<i>Nouvelle</i>' : ''}</div>`;
 
@@ -57,7 +56,7 @@
         <div class="pq-two">${p.open && p.status !== 'accepted' ? `<label class="pq-btn ${p.status === 'refused' ? 'main' : ''}">${p.status === 'refused' ? 'Envoyer une autre photo' : 'Remplacer ma photo'}<input type="file" accept="image/*" id="pq-file" hidden></label>` : ''}<button class="pq-btn" id="pq-del">${p.status === 'refused' ? 'Laisser tomber' : 'Retirer ma photo'}</button></div>
         ${p.open && p.status !== 'accepted' ? `<p class="pq-m" style="margin:10px 0 0">Les mêmes conditions s'appliquent à la nouvelle photo.</p>` : ''}</div>`;
       el.querySelector('#pq-del').onclick = safe(async () => { if (!(await ctx.ask('Retirer ta photo ?', [], { text: 'Elle est effacée du serveur, sans préavis ni remords.', ok: 'Retirer' }))) return; await api('/noel/photo/delete', {}); toast('Photo retirée', 'ok'); photo(el, ctx); });
-      const f = el.querySelector('#pq-file'); if (f) f.onchange = safe(async e => { const file = e.target.files[0]; if (!file) return; if (!(await ctx.ask('Envoyer cette photo ?', [], { text: 'J\'accepte que le Père Noël garde ma photo au chaud et la retouche sans scrupules. Seul le résultat, jamais ma photo d\'origine, pourra être montré aux autres joueurs, si l\'administrateur le valide.', ok: 'J\'accepte et j\'envoie' }))) { e.target.value = ''; return; } await api('/noel/photo', { data: await jpegFrom(file, 800), consent: true }); toast('Photo envoyée', 'ok'); photo(el, ctx); });
+      const f = el.querySelector('#pq-file'); if (f) f.onchange = safe(async e => { const file = e.target.files[0]; if (!file) return; if (!(await ctx.ask('Envoyer cette photo ?', [], { text: 'J\'accepte que le Père Noël garde ma photo au chaud et la retouche sans scrupules. Seul le résultat, jamais ma photo d\'origine, pourra être montré aux autres joueurs, si l\'administrateur le valide.', ok: 'J\'accepte et j\'envoie' }))) { e.target.value = ''; return; } await api('/noel/photo', { data: await jpegFrom(file, 1000, 900000), consent: true }); toast('Photo envoyée', 'ok'); photo(el, ctx); });
       return;
     }
     el.innerHTML = `<div class="pq" id="pq">${head}
@@ -70,7 +69,7 @@
       <p class="pq-m" style="margin:6px 0 0">Date limite : <b>${esc(until)}, à minuit</b>. Après, le Père Noël ferme boutique et ne rouvre pas.</p></div>`;
     let data = null; const send = el.querySelector('#pq-send'), ok = el.querySelector('#pq-ok'), upd = () => { send.disabled = !(data && ok.checked); };
     ok.onchange = upd;
-    el.querySelector('#pq-file').onchange = safe(async e => { const file = e.target.files[0]; if (!file) return; data = await jpegFrom(file, 800); const ph = el.querySelector('#pq-ph'); ph.style.backgroundImage = `url(data:image/jpeg;base64,${data})`; ph.classList.add('has'); upd(); });
+    el.querySelector('#pq-file').onchange = safe(async e => { const file = e.target.files[0]; if (!file) return; data = await jpegFrom(file, 1000, 900000); const ph = el.querySelector('#pq-ph'); ph.style.backgroundImage = `url(data:image/jpeg;base64,${data})`; ph.classList.add('has'); upd(); });
     send.onclick = safe(async () => { send.disabled = true; await api('/noel/photo', { data, consent: true }); toast('Photo envoyée', 'ok'); photo(el, ctx); });
   }
 
