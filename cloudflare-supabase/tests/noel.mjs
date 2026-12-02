@@ -52,5 +52,23 @@ const c0 = await bal('Alice'); await Promise.all([call(A, 'POST', '/api/noel/doo
 ok('trois ouvertures simultanées de la même porte : un seul crédit', +(await bal('Alice')).coins === +c0.coins + DOORS[0].coins, J({ c0, c1: await bal('Alice') }));
 // après la fin
 Date.now = () => NOEL.END + 3600000; [s, r] = await call(B, 'POST', '/api/noel/door', { n: 10 }); ok('après la fin : plus d\'ouverture pour les joueurs', s === 403);
+console.log('— lancement tardif : les portes déjà passées restent ouvrables');
+{ const dora = await mk('Dora'), setDay = d => { Date.now = () => Date.parse(`2026-12-${String(d).padStart(2, '0')}T10:00:00+01:00`); };
+  await DB.prepare("DELETE FROM settings WHERE key = 'noel_launch'").run();
+  setDay(1); await call(A, 'POST', '/api/noel/set', { on: true, scope: 'all' });
+  ok('lancé le 1er : rien de spécial enregistré (pas de retard)', (await DB.prepare("SELECT value FROM settings WHERE key = 'noel_launch'").all()).results[0]?.value === '1');
+  await DB.prepare("DELETE FROM settings WHERE key = 'noel_launch'").run();
+  const open_ = async tok => (await call(tok, 'GET', '/api/noel'))[1].doors.filter(d => d.openable).map(d => d.n).join();
+  setDay(4); ok('sans lancement enregistré : règle normale (jour même et veille)', await open_(dora) === '3,4');
+  setDay(2); await call(A, 'POST', '/api/noel/set', { on: true, scope: 'all' });
+  ok('lancé pour tous le 2 : le jour du lancement est mémorisé', (await DB.prepare("SELECT value FROM settings WHERE key = 'noel_launch'").all()).results[0]?.value === '2');
+  setDay(2); ok('le 2 : les portes 1 et 2 sont ouvrables', await open_(dora) === '1,2');
+  setDay(3); ok('le 3 (lendemain du lancement) : la porte 1 reste ouvrable (rattrapage du retard)', await open_(dora) === '1,2,3');
+  [s, r] = await call(dora, 'POST', '/api/noel/door', { n: 1 }); ok('la porte 1 s\'ouvre bien le 3', s === 200 && r.reward.coins === DOORS[0].coins, J([s, r]));
+  setDay(4); ok('le 4 : retour à la règle normale (3 et 4 seulement)', await open_(dora) === '3,4');
+  [s, r] = await call(dora, 'POST', '/api/noel/door', { n: 2 }); ok('le 4 : la porte 2 est refusée (trop tard)', s === 403 && /Trop tard/.test(r.error), J([s, r]));
+  const st4 = (await call(dora, 'GET', '/api/noel'))[1]; ok('le 4 : la porte 2 est marquée manquée', st4.doors[1].missed === true && st4.doors[0].opened === true);
+  await call(A, 'POST', '/api/noel/set', { on: true, scope: 'all' }); ok('relancer ne change pas le jour de lancement', (await DB.prepare("SELECT value FROM settings WHERE key = 'noel_launch'").all()).results[0]?.value === '2');
+  Date.now = avant; }
 Date.now = real;
 done();
