@@ -19,7 +19,7 @@ const store = {
     document.cookie = 'wm_token=; max-age=0; path=/';
   },
 };
-const BUILD = '11.21';   // numéro de build de l'interface (affiché en bas du profil)
+const BUILD = '11.22';   // numéro de build de l'interface (affiché en bas du profil)
 // journal discret (40 derniers évènements) : sert à comprendre un écran blanc ou un rechargement ; visible en touchant 5 fois la ligne « Build » du profil
 const LOADED = new Date();
 const hms = d => d.toLocaleTimeString('fr-FR');
@@ -632,6 +632,7 @@ const views = {
     applyPackLock(v);
     if (nuiOn()) nuHomeAsync(v);
     $('#noel-open')?.addEventListener('click', () => { tab = 'noelcal'; render(); });
+    $('#noel-photo')?.addEventListener('click', () => { window.__nlGoPhoto = true; tab = 'noelcal'; render(); });
     $('#commu-join')?.addEventListener('click', () => { tab = 'commustart'; render(); });
     $('#commu-enter')?.addEventListener('click', safe(async () => { setPref('wm_ussr_ui', '1'); setPref('wm_ussr', '1'); syncEventTheme(); await syncUssrUi(); tab = 'packs'; render(); }));
     $('#rates-btn').onclick = () => {
@@ -3246,14 +3247,21 @@ const NEV_GO = { album: 'albums', theme: 'themepacks' };
 const NEV_HINT = { golden: 'Légendaires plus fréquentes', nounique: 'Propriété privée abolie : légendaires tirables à nouveau', shiny: 'Plus de chances d\'être shiny', theme: 'Paquets thématiques à prix réduit', album: 'Série à compléter en 7 jours', goal: 'Objectif collectif : tous ensemble', weekly: 'Défi de la semaine', hunt: 'Carte recherchée du jour', season: 'Saison en cours' };
 /** Événements du jeu en cours (heure dorée, album éphémère…) : une ligne chacun, dans la même liste que les autres blocs. */
 const nuEventRows = () => (me.ev || []).filter(e => !NEV_SYSTEM.has(e.kind)).map(e => { const row = nuRow(NEV_GO[e.kind] || 'events', NEV_ICON[e.kind] || 'spark', esc(frTypo(stripEmoji(e.name))), NEV_HINT[e.kind] || 'Événement en cours', 0, evLeft(e.end - Date.now())); return e.kind === 'nounique' ? row.replace('class="nu-row"', 'class="nu-row red"') : row; });
+/** Bloc « Noël » de l'accueil : le calendrier de l'Avent et la Surprise de Noël (photo facultative, dont le but n'est jamais annoncé). */
+const NOEL_PHOTO_SUB = { pending: 'Photo en attente. Le Père Noël l\'examine d\'un air grave.', accepted: 'Photo acceptée. Tu es officiellement utile.', refused: 'Photo refusée. Le Père Noël a pourtant de bons yeux.' };
+function nuNoel() {
+  if (!me.noel) return '';
+  const p = me.noelp, photoSub = p ? (p.status ? NOEL_PHOTO_SUB[p.status] : 'Le Père Noël cherche une tête. Facultatif, comme la dignité. Jusqu\'au mercredi 9 décembre.') : '';
+  const row = (id, t, sub) => `<button class="nu-noelrow" id="${id}"><span class="nu-ft"><b>${t}</b><i>${sub}</i></span>${ico('chev', 'nu-ch')}</button>`;
+  return `<div class="nu-noel"><small>Événement · jusqu'au 25 décembre</small><b class="nu-noelt">Noël au Pôle Nord (S.A.)</b>${row('noel-open', 'Calendrier de l\'Avent', 'Une porte par jour jusqu\'au 24 décembre. Le Père Noël ne rembourse pas.')}${p ? row('noel-photo', 'Surprise de Noël', photoSub) : ''}</div>`;
+}
 function nuEvents() {
-  const ev = [];
-  if (me.noel) ev.push(['noel-open', 'Événement', 'Calendrier de l\'Avent', noelSub()]);
+  const ev = [], noel = nuNoel();
   if (commu?.on && !commu.joined) ev.push(['commu-join', 'Événement', 'Événement communiste', `Entre dans le Plan : taxe de ${commu.tax} wikibidou, ${commu.startWr} ₽ de départ`]);
   if (commu?.on && commu.joined && !ussrUiOn()) ev.push(['commu-enter', 'Événement', 'Mode communiste', 'Retourne au Plan : thème rouge, colis du Parti']);
-  const rows = nuEventRows(), n = ev.length + rows.length;
+  const rows = nuEventRows(), n = ev.length + rows.length + (noel ? 1 : 0);
   if (!n) return '';
-  return nuSec('En ce moment', `${ev.length ? `<div class="nu-evts">${ev.map(([id, k, t, s]) => `<button class="nu-feat ev" id="${id}"><span class="nu-ft"><small>${k}</small><b>${t}</b><i>${s}</i></span>${ico('chev', 'nu-ch')}</button>`).join('')}</div>` : ''}${rows.length ? nuList(rows) : ''}`, n > 1 ? `${n} en cours` : '');
+  return nuSec('En ce moment', `${noel}${ev.length ? `<div class="nu-evts">${ev.map(([id, k, t, s]) => `<button class="nu-feat ev" id="${id}"><span class="nu-ft"><small>${k}</small><b>${t}</b><i>${s}</i></span>${ico('chev', 'nu-ch')}</button>`).join('')}</div>` : ''}${rows.length ? nuList(rows) : ''}`, n > 1 ? `${n} en cours` : '');
 }
 /** Accueil de la nouvelle interface : mêmes boutons (mêmes identifiants) que l'ancien, donc la même logique d'ouverture de paquets. */
 const nuHomeHtml = () => `${lockNote()}

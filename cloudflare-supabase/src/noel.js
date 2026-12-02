@@ -206,5 +206,5 @@ export function installNoel(d) {
     return state(env, user, doorToday());
   });
   const nc = installNoelCards(d, { isOn: extrasOn, calOn: isOn, setting, putSetting, prog });   // cartes, hotte, photos, cadeau du 25 : « le reste »
-  return { isOn, extrasOn, album: nc.album, ensureCards: nc.ensureCards };
+  return { isOn, extrasOn, album: nc.album, ensureCards: nc.ensureCards, photoInfo: nc.photoInfo };
 }

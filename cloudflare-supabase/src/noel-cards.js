@@ -173,5 +173,12 @@ export function installNoelCards(d, h) {
     await run(env, 'UPDATE inventory SET nk = ? WHERE card_id = ?', title.toLowerCase(), id);
     return { ok: true, id };
   });
-  return { album, ensureCards };
+  /** Pour l'accueil du joueur : l'envoi de photo est-il ouvert, et où en est sa photo (null si rien à montrer). */
+  const photoInfo = async (env, user) => {
+    if (!(await calOn(env, user))) return null;
+    const open = !(await photosClosed(env)) && Date.now() <= PHOTO_END, p = await one(env, 'SELECT status FROM noel_photos WHERE user_id = ?', user.id).catch(() => null);
+    if (!open && !p) return null;
+    return { open, status: p ? (p.status || 'pending') : null };
+  };
+  return { album, ensureCards, photoInfo };
 }

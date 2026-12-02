@@ -1999,3 +1999,10 @@ html[data-theme=light] .nu-prev,html[data-theme=beige] .nu-prev{filter:invert(1)
 
 .evcard.noel{border-color:#e8c35a66;background:#143a24}.evcard.noel p,.evcard.noel small{color:#f4ead0cc}.evcard.noel>button{flex:none;align-self:center;max-width:42%;white-space:normal}
 .evcard.noel{flex-wrap:wrap}.evcard.noel .grow{flex:1 1 0}.evcard.noel>button{flex:1 1 100%;max-width:none;align-self:stretch}
+
+/* ---------- Accueil : bloc « Noël » (calendrier + surprise) ---------- */
+body.nui .nu-noel{display:grid;gap:10px;padding:16px;border:1px solid rgba(var(--nu-acc-rgb),.38);background:linear-gradient(135deg,rgba(var(--nu-acc-rgb),.12),transparent 65%),var(--panel);border-radius:var(--nu-r);margin-bottom:12px}
+body.nui .nu-noel small{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--nu-acc);font-weight:700}
+body.nui .nu-noelt{font-size:20px;line-height:1.2}
+body.nui .nu-noelrow{display:flex;align-items:center;gap:12px;width:100%;box-sizing:border-box;text-align:left;min-height:56px;padding:12px 14px;border-radius:var(--nu-rs);border:1px solid var(--line2);background:var(--panel2);color:inherit;font:inherit}
+body.nui .nu-noelrow .nu-ft{flex:1;min-width:0}body.nui .nu-noelrow b{display:block;font-size:16px}body.nui .nu-noelrow i{display:block;font-style:normal;font-size:13px;line-height:1.4;color:var(--gold2);margin-top:2px;overflow-wrap:anywhere}

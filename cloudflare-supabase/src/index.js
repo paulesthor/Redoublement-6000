@@ -727,7 +727,7 @@ route('GET', '/api/me', async ({ env, ctx, user, req }) => {
   if (!expedDone) { expedDone = true; ctx.waitUntil((async () => { await economy.capExpeditionsOnce(env); await economy.finishExpeditionsOnce(env, ctx); })().catch(() => { expedDone = false; })); }   // opération unique (la base se souvient qu'elle a eu lieu)
   const resetOn = env.RESET !== '0' && now() < RESET_AT;
   // TOUTES les lectures partent ensemble (au lieu d'une file d'attente de requêtes l'une après l'autre : chaque aller-retour vers la base coûte du temps)
-  const [badge, dm, extra, evRaw, frozen, maint, resetChosen, recap, packLock, noelOn, noelX] = await Promise.all([
+  const [badge, dm, extra, evRaw, frozen, maint, resetChosen, recap, packLock, noelOn, noelX, noelP] = await Promise.all([
     friendBadge(env, user.id),
     one(env, 'SELECT COALESCE(SUM(unread), 0) n FROM convs WHERE user_id = ?', user.id).catch(() => null),
     gameBadges(env, user.id).catch(() => ({})),
@@ -738,12 +738,13 @@ route('GET', '/api/me', async ({ env, ctx, user, req }) => {
     !resetOn && now() >= RESET_AT ? one(env, 'SELECT seen FROM season0_recap WHERE user_id = ?', user.id).catch(() => null) : null,   // bilan de la saison 0 à montrer une fois
     user.is_admin ? '' : packLockMsg(env),
     noel.isOn(env, user).catch(() => false),                                   // calendrier de l'avent ouvert pour ce joueur
-    noel.extrasOn(env, user).catch(() => false),                               // jeux, hotte, album, photos de Noël ouverts pour ce joueur
+    noel.extrasOn(env, user).catch(() => false),
+    noel.photoInfo(env, user).catch(() => null),                               // envoi de photo de Noël : ouvert ? où en est la photo du joueur ?                               // jeux, hotte, album, photos de Noël ouverts pour ce joueur
   ]);
   const ev = evRaw;
   if (frozen) ev.push({ id: 'freeze', kind: 'freeze', name: 'Gains suspendus', emoji: '⛔', end: frozen });
   if (resetOn) ev.push({ id: 'reset', kind: 'reset', name: 'Remise à zéro mercredi 14', emoji: '🔄', end: RESET_AT });
-  return { ...publicUser(u), ...(packLock ? { packLock } : {}), ...(noelOn ? { noel: 1 } : {}), ...(noelX ? { noelx: 1 } : {}), badge, dm: dm?.n ?? 0, ...extra, ev, ...(frozen ? { sanction: { until: frozen, msg: SANCTION_MSG } } : {}), ...(resetOn ? { reset: { at: RESET_AT, chosen: resetChosen } } : {}), ...(recap && !recap.seen ? { recap: true } : {}), ...(maint ? { maintenance: user.is_admin ? 'admin' : true } : {}) };
+  return { ...publicUser(u), ...(packLock ? { packLock } : {}), ...(noelOn ? { noel: 1 } : {}), ...(noelX ? { noelx: 1 } : {}), ...(noelP ? { noelp: noelP } : {}), badge, dm: dm?.n ?? 0, ...extra, ev, ...(frozen ? { sanction: { until: frozen, msg: SANCTION_MSG } } : {}), ...(resetOn ? { reset: { at: RESET_AT, chosen: resetChosen } } : {}), ...(recap && !recap.seen ? { recap: true } : {}), ...(maint ? { maintenance: user.is_admin ? 'admin' : true } : {}) };
 });
 // images des paquets préparés : le client les met en cache avant l'ouverture
 route('GET', '/api/packs/next', async ({ env, ctx, user }) => {
