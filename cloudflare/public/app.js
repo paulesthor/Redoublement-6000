@@ -19,7 +19,7 @@ const store = {
     document.cookie = 'wm_token=; max-age=0; path=/';
   },
 };
-const BUILD = '11.18';   // numéro de build de l'interface (affiché en bas du profil)
+const BUILD = '11.19';   // numéro de build de l'interface (affiché en bas du profil)
 // journal discret (40 derniers évènements) : sert à comprendre un écran blanc ou un rechargement ; visible en touchant 5 fois la ligne « Build » du profil
 const LOADED = new Date();
 const hms = d => d.toLocaleTimeString('fr-FR');
@@ -2730,6 +2730,7 @@ async function noelAdminPanels(box, again) {
     <div class="row"><button class="plain" id="nl-me" style="flex:1">Ouvrir pour moi seul</button><button class="plain" id="nl-all" style="flex:1">Lancer pour tous</button></div>
     <button class="plain" id="nl-off" style="width:100%;margin-top:8px" ${n.on ? '' : 'disabled'}>Fermer l'événement</button>
     <p class="mut" style="margin:12px 0 6px;font-size:12.5px">Calendrier et annonce : <b>${n.on ? (n.scope === 'all' ? 'ouverts à tous' : 'pour toi seul') : 'fermés'}</b>. Le reste (jeux, hotte, album de Noël, photos, cadeau du 25) : <b>${n.xAll ? 'ouvert à tous' : 'pour toi seul'}</b>.</p>
+    <button class="plain" id="nl-prev" style="width:100%;margin-bottom:8px">${n.xPreview ? 'Cacher le reste pour moi (voir comme un joueur)' : 'Voir le reste pour moi (aperçu)'}</button>
     <div class="row"><button class="plain" id="nl-xon" style="flex:1" ${n.xAll ? 'disabled' : ''}>Lancer le reste pour tous</button><button class="plain" id="nl-xoff" style="flex:1" ${n.xAll ? '' : 'disabled'}>Retirer le reste</button></div>
     <label class="fld" style="margin-top:12px">Aperçu : simuler le jour du calendrier<input id="nl-day" type="number" min="0" max="24" placeholder="vide = vraie date" value="${esc(day)}"></label>
     <p class="mut" style="margin:0 0 8px;font-size:12px">Réservé à toi : les joueurs ont toujours la vraie date. Sert à tester les portes avant le 1er décembre.</p>
@@ -2747,6 +2748,7 @@ async function noelAdminPanels(box, again) {
   const set = async (on, scope, msg) => { await api('/noel/set', { on, scope }); toast(msg, 'ok'); again(); };
   $('#nl-me').onclick = safe(() => set(true, 'admin', 'Noël ouvert pour toi seul'));
   $('#nl-all').onclick = safe(async () => { if (!(await ask('Lancer Noël pour TOUS les joueurs ?', [], { text: 'Le calendrier apparaît sur leur accueil ; les portes s\'ouvrent à partir du 1er décembre.', ok: 'Lancer' }))) return; await set(true, 'all', 'Noël lancé pour tous'); });
+  $('#nl-prev').onclick = safe(async () => { await api('/noel/set', { on: true, scope: n.scope === 'all' ? 'all' : 'admin', preview: !n.xPreview }); toast(n.xPreview ? 'Tu vois Noël comme un joueur' : 'Aperçu du reste activé pour toi', 'ok'); again(); });
   $('#nl-xon').onclick = safe(async () => { if (!(await ask('Lancer le reste de Noël pour TOUS ?', [], { text: 'Tir au patron, Atelier des lutins, hotte, album de Noël, envoi de photos et cadeau du 25 décembre deviennent accessibles à tous les joueurs.', ok: 'Lancer le reste' }))) return; await api('/noel/set', { on: true, scope: 'all', extras: true }); toast('Le reste de Noël est lancé pour tous', 'ok'); again(); });
   $('#nl-xoff').onclick = safe(async () => { await api('/noel/set', { on: true, scope: n.scope === 'all' ? 'all' : 'admin', extras: false }); toast('Le reste de Noël est réservé à toi', 'ok'); again(); });
   $('#nl-off').onclick = safe(async () => { if (!(await ask('Fermer l\'événement de Noël ?', [], { ok: 'Fermer' }))) return; await set(false, 'admin', 'Noël fermé'); });

@@ -22,9 +22,13 @@ for (const [m, path, body] of [['GET', '/api/noel/snow?n=2'], ['GET', '/api/noel
 }
 [s, r] = await call(B, 'GET', '/api/albums'); ok('l\'album de Noël est invisible pour un joueur', !r.albums.some(a => a.id === 'noel'));
 [s, r] = await call(B, 'GET', '/api/noel/gift'); ok('cadeau du 25 : indisponible', r.available === false);
-[s, r] = await call(A, 'GET', '/api/noel/hotte'); ok('l\'administrateur, lui, a tout (hotte)', s === 200 && r.pool >= 5, J([s, r]));
-[s, r] = await call(A, 'GET', '/api/noel'); ok('administrateur : « le reste » ouvert', r.extras === true && r.xAll === false);
-[s, r] = await call(A, 'GET', '/api/albums'); ok('l\'administrateur voit l\'album de Noël', r.albums[0].id === 'noel');
+[s, r] = await call(A, 'GET', '/api/noel'); ok('l\'administrateur voit Noël comme un joueur par défaut (calendrier seul)', r.on === true && r.extras === false && r.xAll === false && r.xPreview === false, J(r));
+[s, r] = await call(A, 'GET', '/api/noel/hotte'); ok('… la hotte lui est refusée aussi', s === 403);
+[s, r] = await call(A, 'GET', '/api/albums'); ok('… et pas d\'album de Noël', !r.albums.some(a => a.id === 'noel'));
+[s, r] = await call(A, 'POST', '/api/noel/set', { on: true, scope: 'all', preview: true }); ok('aperçu du reste activé pour l\'administrateur', s === 200 && r.xPreview === true && r.extras === true, J(r));
+[s, r] = await call(A, 'GET', '/api/noel/hotte'); ok('l\'administrateur en aperçu a la hotte', s === 200 && r.pool >= 5, J([s, r]));
+[s, r] = await call(B, 'GET', '/api/noel'); ok('… sans que les joueurs voient le reste', r.extras === false);
+[s, r] = await call(A, 'GET', '/api/albums'); ok('… et l\'album de Noël pour l\'administrateur', r.albums[0].id === 'noel');
 
 console.log('— rattrapage du lancement tardif (jour de lancement enregistré par défaut : le 2)');
 setDay(3); ok('le 3 : la porte 1 reste ouvrable (rattrapage), avec 2 et 3', await open_(await mk('Cleo')) === '1,2,3');

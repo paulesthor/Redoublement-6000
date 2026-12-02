@@ -48,12 +48,16 @@ const over = await p.evaluate(() => document.documentElement.scrollWidth > docum
 await p.screenshot({ path: SHT + 'split-calendrier.png' });
 await p.evaluate(async () => { tab = 'albums'; await render(); }); await p.waitForTimeout(700);
 ok('albums : pas d\'album de Noël pour un joueur', !/Noël/.test(await p.textContent('#view')));
-// l'administrateur voit tout
+// l'administrateur voit d'abord comme un joueur (calendrier seul), puis tout avec l'aperçu
 let pa = await mkT(A, { wm_ussr_ui: '0', wm_noel_day: '9' });
 await pa.evaluate(async () => { await refreshMe(); tab = 'noelcal'; await render(); }); await pa.waitForSelector('.nl-grid'); await pa.waitForTimeout(900);
-ok('administrateur : jeux, hotte et ma carte visibles', !!(await pa.$('.nl-game')) && !!(await pa.$('.nc-block')));
+ok('administrateur : par défaut il voit seulement le calendrier, comme un joueur', !(await pa.$('.nl-game')) && !(await pa.$('.nc-block')) && !(await pa.$('.nc-mine')));
+await call(A, 'POST', '/api/noel/set', { on: true, scope: 'all', preview: true });
+await pa.evaluate(async () => { await refreshMe(); tab = 'noelcal'; await render(); }); await pa.waitForSelector('.nl-grid'); await pa.waitForTimeout(900);
+ok('administrateur avec l\'aperçu : jeux, hotte et ma carte visibles', !!(await pa.$('.nl-game')) && !!(await pa.$('.nc-block')));
 await pa.evaluate(async () => { adminTab = 'noel'; tab = 'admin'; await render(); }); await pa.waitForSelector('#nl-xon', { timeout: 8000 }); await pa.waitForTimeout(600);
 ok('administration : boutons « Lancer le reste pour tous » et « Retirer le reste »', !!(await pa.$('#nl-xon')) && !!(await pa.$('#nl-xoff')) && /pour toi seul/.test(await pa.textContent('#nl-xon').then(() => pa.textContent('#adm'))));
+ok('administration : bouton d\'aperçu du reste', !!(await pa.$('#nl-prev')) && /Cacher le reste pour moi/.test(await pa.textContent('#nl-prev')));
 await pa.screenshot({ path: SHT + 'split-admin.png' });
 await pa.click('#nl-xon'); await pa.waitForSelector('#modal:not([hidden]) button', { timeout: 4000 }).catch(() => {});
 ok('« Lancer le reste » demande une confirmation', await pa.evaluate(() => !document.querySelector('#modal').hidden && /reste de Noël/.test(document.querySelector('#modal').textContent)));
