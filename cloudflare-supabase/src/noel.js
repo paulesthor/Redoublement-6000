@@ -7,7 +7,7 @@ import './elfsim.js';
 import { HEADS } from './noel-heads.js';
 import { installNoelCards } from './noel-cards.js';
 
-export const NOEL = { START: Date.parse('2026-12-01T00:00:00+01:00'), END: Date.parse('2026-12-25T18:00:00+01:00'), DOORS: 24 };
+export const NOEL = { START: Date.parse('2026-12-01T00:00:00+01:00'), END: Date.parse('2026-12-25T18:00:00+01:00'), DOORS: 24, LAUNCH: 2 };   // LAUNCH : jour du calendrier au moment du lancement public (2 décembre)
 // Récompenses PROVISOIRES (à équilibrer avec le reste de l'événement) : wikibidou du jeu normal et paquets du jeu normal.
 const COINS = [40, 40, 50, 50, 60, 90, 60, 60, 70, 70, 80, 120, 80, 90, 90, 100, 100, 160, 110, 110, 120, 130, 140, 400];
 const PACKS = [2, 0, 0, 2, 0, 2, 0, 2, 0, 0, 2, 4, 0, 0, 2, 0, 2, 4, 0, 2, 0, 0, 2, 10];
@@ -62,20 +62,34 @@ export function installNoel(d) {
   const setting = async (env, k) => (await one(env, 'SELECT value FROM settings WHERE key = ?', k))?.value ?? null;
   const putSetting = (env, k, v) => run(env, 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = ?', k, String(v), String(v));
   /** Événement ouvert POUR CE JOUEUR : en test seul l'administrateur le voit ; ouvert à tous, tout le monde. */
-  const isOn = async (env, user) => (await setting(env, 'noel_on')) === '1' && (!!user.is_admin || (await setting(env, 'noel_scope')) === 'all');
+  /** Le calendrier de l'Avent (portes + annonce) est OUVERT À TOUS par défaut depuis son lancement dans le code. « Fermer » (noel_on = 0) le coupe, « Ouvrir pour moi seul » (noel_private = 1) le réserve à l'administrateur.
+   *  Les tests (globalThis.__NOEL_LEGACY) gardent l'ancien comportement : fermé tant que rien n'est réglé. */
+  const legacy = () => globalThis.__NOEL_LEGACY === true;
+  const isOn = async (env, user) => {
+    const on = await setting(env, 'noel_on');
+    if (on === '0' || (on === null && legacy())) return false;
+    return !!user.is_admin || (await setting(env, 'noel_private')) !== '1';
+  };
+  /** « Le reste » de Noël : jeux (flocons), hotte, album, photos, cadeau du 25. Réservé à l'administrateur tant que « Lancer le reste » n'a pas été utilisé. */
+  const extrasOn = async (env, user) => {
+    if (!(await isOn(env, user))) return false;
+    if (user.is_admin) return true;
+    const x = await setting(env, 'noel_extras');
+    return x === 'all' || (x === null && legacy());
+  };
   /** Jour simulé : réservé à l'administrateur (aperçu avant le 1er décembre) ; les joueurs n'ont que le vrai jour. */
   const dayFor = (user, q) => { const sim = Math.floor(+q); return user.is_admin && sim >= 0 && sim <= 24 && q !== null && q !== undefined && q !== '' ? sim : doorToday(); };
 
   /** Une porte s'ouvre le jour même ou le lendemain (rattrapage d'un jour), pas avant ni plus tard. */
   /** Lancement tardif : si l'événement est lancé pour tous après le 1er décembre (porte `launch` ce jour-là), toutes les portes déjà passées restent ouvrables le jour du lancement ET le lendemain, pour que personne ne perde ses cadeaux à cause du retard. */
-  const launchOf = async env => +(await setting(env, 'noel_launch')) || 0;
+  const launchOf = async env => +(await setting(env, 'noel_launch')) || (legacy() ? 0 : NOEL.LAUNCH);   // sans jour enregistré : le jour du lancement dans le code
   const canOpen = (n, day, launch = 0) => n <= day && (n >= day - 1 || (launch > 0 && n <= launch && day <= launch + 1));
   async function state(env, user, day) {
     await ensureGameSchema(env);
     const launch = await launchOf(env), rows = await d.all(env, "SELECT key FROM event_claims WHERE user_id = ? AND key LIKE 'nl:door:%'", user.id);
     const done = new Set(rows.map(r => +r.key.split(':')[2]));
     return {
-      on: await isOn(env, user), scope: (await setting(env, 'noel_scope')) === 'all' ? 'all' : 'admin', start: NOEL.START, end: NOEL.END, today: day, simulated: user.is_admin && day !== doorToday(),
+      on: await isOn(env, user), extras: await extrasOn(env, user), xAll: (await setting(env, 'noel_extras')) === 'all', scope: (await setting(env, 'noel_private')) === '1' || (await setting(env, 'noel_on')) === null && legacy() ? 'admin' : 'all', start: NOEL.START, end: NOEL.END, today: day, simulated: user.is_admin && day !== doorToday(),
       opened: done.size, total: NOEL.DOORS, launch, late: launch > 1 ? launch - 1 : 0, grace: launch > 1 && day >= launch && day <= launch + 1,
       doors: DOORS.map(o => ({ n: o.n, opened: done.has(o.n), openable: canOpen(o.n, day, launch) && !done.has(o.n), missed: !done.has(o.n) && o.n <= day && !canOpen(o.n, day, launch), ...(done.has(o.n) ? { coins: o.coins, packs: o.packs, text: o.text } : {}) })),
     };
@@ -105,7 +119,7 @@ export function installNoel(d) {
   /** Niveau jouable : le jour même ou la veille (comme les portes). */
   async function gameGuard(env, user, body) {
     await ensureGameSchema(env);
-    if (!(await isOn(env, user))) bad('L\'événement de Noël n\'est pas ouvert', 403);
+    if (!(await extrasOn(env, user))) bad('Les jeux de Noël ne sont pas encore ouverts', 403);
     if (Date.now() > NOEL.END && !user.is_admin) bad('Événement terminé', 403);
     const day = dayFor(user, body.day === undefined ? null : body.day), n = Math.floor(+body.n || day);
     if (!(n >= 1 && n <= NOEL.DOORS) || !canOpen(n, day, await launchOf(env))) bad('Ce niveau n\'est pas jouable aujourd\'hui : il se joue le jour même ou le lendemain', 403);
@@ -185,10 +199,11 @@ export function installNoel(d) {
   route('POST', '/api/noel/set', async ({ env, user, body }) => {
     if (!user.is_admin) bad('Réservé à l\'administrateur', 403);
     await ensureGameSchema(env);
-    await putSetting(env, 'noel_on', body.on ? '1' : '0'); await putSetting(env, 'noel_scope', body.scope === 'all' ? 'all' : 'admin');
+    await putSetting(env, 'noel_on', body.on ? '1' : '0'); await putSetting(env, 'noel_scope', body.scope === 'all' ? 'all' : 'admin'); await putSetting(env, 'noel_private', body.scope === 'all' ? '0' : '1');
+    if (body.extras === true || body.extras === false) await putSetting(env, 'noel_extras', body.extras ? 'all' : 'off');   // « le reste » : jeux, hotte, album, photos, cadeau du 25
     if (body.on && body.scope === 'all' && doorToday() >= 1 && !(await setting(env, 'noel_launch'))) await putSetting(env, 'noel_launch', String(doorToday()));   // jour du premier lancement pour tous : sert au rattrapage des portes déjà passées
     return state(env, user, doorToday());
   });
-  const nc = installNoelCards(d, { isOn, setting, putSetting, prog });
-  return { isOn, album: nc.album, ensureCards: nc.ensureCards };
+  const nc = installNoelCards(d, { isOn: extrasOn, setting, putSetting, prog });   // cartes, hotte, photos, cadeau du 25 : « le reste »
+  return { isOn, extrasOn, album: nc.album, ensureCards: nc.ensureCards };
 }

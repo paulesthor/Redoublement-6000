@@ -19,7 +19,7 @@ const store = {
     document.cookie = 'wm_token=; max-age=0; path=/';
   },
 };
-const BUILD = '11.17';   // numéro de build de l'interface (affiché en bas du profil)
+const BUILD = '11.18';   // numéro de build de l'interface (affiché en bas du profil)
 // journal discret (40 derniers évènements) : sert à comprendre un écran blanc ou un rechargement ; visible en touchant 5 fois la ligne « Build » du profil
 const LOADED = new Date();
 const hms = d => d.toLocaleTimeString('fr-FR');
@@ -2720,6 +2720,7 @@ views.commustart = async v => {
 
 // ---------- Noël : calendrier de l'avent ----------
 const noelBanner = () => me?.noel ? '<button class="commu-banner noel-banner" id="noel-open"><b>Calendrier de l\'Avent</b><span>Le Père Noël a une porte pour toi. Il en a aussi pour le reste de l\'équipe.</span></button>' : '';
+const noelSub = () => me?.noelx ? 'Portes, Tir au patron et Atelier des lutins' : 'Une porte par jour jusqu\'au 24 décembre';
 const NOEL_MONTH = 'déc.';
 /** Panneaux d'administration de Noël (état, aperçu, Atelier des lutins, cartes, photos) : écran Administration et onglet Noël. */
 async function noelAdminPanels(box, again) {
@@ -2728,6 +2729,8 @@ async function noelAdminPanels(box, again) {
     <p class="mut" style="margin:0 0 10px;font-size:13px">État : <b>${n.on ? (n.scope === 'all' ? 'ouvert à tous' : 'ouvert pour toi seul') : 'fermé'}</b> · du 1er au 24 décembre, fin le 25 à 18 h. ${n.opened} porte${n.opened > 1 ? 's' : ''} ouverte${n.opened > 1 ? 's' : ''} par ton compte.</p>
     <div class="row"><button class="plain" id="nl-me" style="flex:1">Ouvrir pour moi seul</button><button class="plain" id="nl-all" style="flex:1">Lancer pour tous</button></div>
     <button class="plain" id="nl-off" style="width:100%;margin-top:8px" ${n.on ? '' : 'disabled'}>Fermer l'événement</button>
+    <p class="mut" style="margin:12px 0 6px;font-size:12.5px">Calendrier et annonce : <b>${n.on ? (n.scope === 'all' ? 'ouverts à tous' : 'pour toi seul') : 'fermés'}</b>. Le reste (jeux, hotte, album de Noël, photos, cadeau du 25) : <b>${n.xAll ? 'ouvert à tous' : 'pour toi seul'}</b>.</p>
+    <div class="row"><button class="plain" id="nl-xon" style="flex:1" ${n.xAll ? 'disabled' : ''}>Lancer le reste pour tous</button><button class="plain" id="nl-xoff" style="flex:1" ${n.xAll ? '' : 'disabled'}>Retirer le reste</button></div>
     <label class="fld" style="margin-top:12px">Aperçu : simuler le jour du calendrier<input id="nl-day" type="number" min="0" max="24" placeholder="vide = vraie date" value="${esc(day)}"></label>
     <p class="mut" style="margin:0 0 8px;font-size:12px">Réservé à toi : les joueurs ont toujours la vraie date. Sert à tester les portes avant le 1er décembre.</p>
     <button id="nl-see" style="width:100%">Voir le calendrier</button></div>
@@ -2744,6 +2747,8 @@ async function noelAdminPanels(box, again) {
   const set = async (on, scope, msg) => { await api('/noel/set', { on, scope }); toast(msg, 'ok'); again(); };
   $('#nl-me').onclick = safe(() => set(true, 'admin', 'Noël ouvert pour toi seul'));
   $('#nl-all').onclick = safe(async () => { if (!(await ask('Lancer Noël pour TOUS les joueurs ?', [], { text: 'Le calendrier apparaît sur leur accueil ; les portes s\'ouvrent à partir du 1er décembre.', ok: 'Lancer' }))) return; await set(true, 'all', 'Noël lancé pour tous'); });
+  $('#nl-xon').onclick = safe(async () => { if (!(await ask('Lancer le reste de Noël pour TOUS ?', [], { text: 'Tir au patron, Atelier des lutins, hotte, album de Noël, envoi de photos et cadeau du 25 décembre deviennent accessibles à tous les joueurs.', ok: 'Lancer le reste' }))) return; await api('/noel/set', { on: true, scope: 'all', extras: true }); toast('Le reste de Noël est lancé pour tous', 'ok'); again(); });
+  $('#nl-xoff').onclick = safe(async () => { await api('/noel/set', { on: true, scope: n.scope === 'all' ? 'all' : 'admin', extras: false }); toast('Le reste de Noël est réservé à toi', 'ok'); again(); });
   $('#nl-off').onclick = safe(async () => { if (!(await ask('Fermer l\'événement de Noël ?', [], { ok: 'Fermer' }))) return; await set(false, 'admin', 'Noël fermé'); });
   $('#nl-day').onchange = e => { const v = e.target.value.trim(); try { v === '' ? localStorage.removeItem('wm_noel_day') : localStorage.setItem('wm_noel_day', String(Math.max(0, Math.min(24, +v || 0)))); } catch { /* stockage indisponible */ } };
   $('#nl-see').onclick = () => { tab = 'noelcal'; render(); };
@@ -2778,10 +2783,10 @@ views.noelcal = async v => {
     ${n.today === 0 ? `<p class="nl-wait">La porte n° 1 s'ouvre le 1<sup>er</sup> décembre, à minuit. Le Père Noël n'aime pas qu'on le presse.</p>` : next ? '' : `<p class="nl-wait">Tu as ouvert toutes les portes disponibles. La suivante s'ouvre à minuit.</p>`}
     <div class="nl-grid">${n.doors.map(d => `<button class="nl-door ${d.opened ? 'open' : d.openable ? (d.n === n.today ? 'today' : 'late') : d.missed ? 'miss' : 'lock'}" data-n="${d.n}" ${d.opened || d.openable ? '' : 'disabled'} aria-label="Porte ${d.n}${d.opened ? ' ouverte' : d.openable ? ' à ouvrir' : d.missed ? ' manquée' : ' fermée'}">
       <span class="nl-n">${d.n}</span><span class="nl-knob"></span>${d.opened ? `<span class="nl-got">${d.coins ? '+' + d.coins : ''}${d.packs ? ' · ' + d.packs + ' pq' : ''}</span>` : d.openable ? `<span class="nl-tag">${d.n === n.today ? 'Aujourd\'hui' : 'Dernier jour'}</span>` : d.missed ? '<span class="nl-tag">Manquée</span>' : `<span class="nl-tag">${d.n} ${NOEL_MONTH}</span>`}</button>`).join('')}</div>
-    ${n.today >= 1 ? `<div class="nl-game"><div><b>Tir au patron</b><span>Niveau ${n.today} : cinq boules de neige, des cibles qui ne l'ont pas volé. Des flocons à la clé.</span></div><button class="ic-go" id="sg-open">Jouer</button></div><div class="nl-game"><div><b>L'Atelier des lutins</b><span>Deux lutins, un tapis roulant, des cadeaux à la chaîne. Le sifflet accélère la cadence, et la rancœur aussi.</span></div><button class="ic-go" id="el-open">Jouer</button></div>` : ''}
+    ${n.today >= 1 && n.extras ? `<div class="nl-game"><div><b>Tir au patron</b><span>Niveau ${n.today} : cinq boules de neige, des cibles qui ne l'ont pas volé. Des flocons à la clé.</span></div><button class="ic-go" id="sg-open">Jouer</button></div><div class="nl-game"><div><b>L'Atelier des lutins</b><span>Deux lutins, un tapis roulant, des cadeaux à la chaîne. Le sifflet accélère la cadence, et la rancœur aussi.</span></div><button class="ic-go" id="el-open">Jouer</button></div>` : ''}
     <div id="nl-extra"></div>
     <p class="mut" style="text-align:center;font-size:12.5px;padding:10px 16px">Une porte s'ouvre le jour même, ou le lendemain au plus tard. Passé ce délai, elle reste fermée pour de bon : le Père Noël ne fait pas de rattrapage.</p>`;
-  (async () => { try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.mount($('#nl-extra'), ncCtx()); } catch { /* les blocs de cartes sont facultatifs */ } })();
+  if (n.extras) (async () => { try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.mount($('#nl-extra'), ncCtx()); } catch { /* les blocs de cartes sont facultatifs */ } })();
   $('#sg-open')?.addEventListener('click', safe(async () => { if (!window.SnowGame) { await loadScript('/snowphys.js'); await loadScript('/snowgame.js'); } await window.SnowGame.open({ n: n.today, day: sim || undefined, api, toast, onClose: () => render() }); }));
   $('#el-open')?.addEventListener('click', safe(async () => { if (!window.ElfGame) { await loadScript('/elfsim.js'); await loadScript('/elfgame.js'); } await window.ElfGame.open({ n: n.today, day: sim || undefined, api, toast, onClose: () => render() }); }));
   const reveal = r => {
@@ -3234,7 +3239,7 @@ const NEV_HINT = { golden: 'Légendaires plus fréquentes', nounique: 'Propriét
 const nuEventRows = () => (me.ev || []).filter(e => !NEV_SYSTEM.has(e.kind)).map(e => { const row = nuRow(NEV_GO[e.kind] || 'events', NEV_ICON[e.kind] || 'spark', esc(frTypo(stripEmoji(e.name))), NEV_HINT[e.kind] || 'Événement en cours', 0, evLeft(e.end - Date.now())); return e.kind === 'nounique' ? row.replace('class="nu-row"', 'class="nu-row red"') : row; });
 function nuEvents() {
   const ev = [];
-  if (me.noel) ev.push(['noel-open', 'Événement', 'Calendrier de l\'Avent', 'Portes, Tir au patron et Atelier des lutins']);
+  if (me.noel) ev.push(['noel-open', 'Événement', 'Calendrier de l\'Avent', noelSub()]);
   if (commu?.on && !commu.joined) ev.push(['commu-join', 'Événement', 'Événement communiste', `Entre dans le Plan : taxe de ${commu.tax} wikibidou, ${commu.startWr} ₽ de départ`]);
   if (commu?.on && commu.joined && !ussrUiOn()) ev.push(['commu-enter', 'Événement', 'Mode communiste', 'Retourne au Plan : thème rouge, colis du Parti']);
   const rows = nuEventRows(), n = ev.length + rows.length;
