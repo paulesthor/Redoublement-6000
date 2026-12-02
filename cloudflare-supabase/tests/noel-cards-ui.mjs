@@ -72,26 +72,12 @@ await p.evaluate(async () => { tab = 'albums'; await render(); }); await p.waitF
 ok('album de Noël : présent dans la liste des albums', /Noël/.test(await p.textContent('#view')));
 await p.screenshot({ path: SHT + 'nc-albums.png' });
 // écran administrateur
-await p.evaluate(async () => { adminTab = 'noel'; tab = 'admin'; await render(); }); await p.waitForSelector('.nc-prow', { timeout: 8000 }); await p.waitForTimeout(800);
-ok('administrateur : deux photos en attente, avec Accepter / Refuser et les motifs', (await p.$$('.nc-prow')).length === 2 && !!(await p.$('.nc-prow .nc-acc')) && !!(await p.$('.nc-prow .nc-ref')) && (await p.$$('.nc-prow [data-r]')).length === 6 && (await p.$$('.nc-base .nc-b')).length === 6, String((await p.$$('.nc-prow')).length));
-ok('administrateur : pas de formulaire de carte tant que la photo n\'est pas acceptée', !(await p.$('.nc-prow .nc-x')));
-await p.screenshot({ path: SHT + 'nc-photo-admin-attente.png' });
-await p.click('.nc-prow[data-uid="2"] [data-r="Photo floue"]'); await p.click('.nc-prow[data-uid="2"] .nc-ref'); await p.waitForTimeout(900);
-ok('administrateur : refus avec motif enregistré', (await DB.prepare("SELECT status, reason FROM noel_photos WHERE user_id = 2").all()).results[0].status === 'refused');
-await p.click('[data-pt="refused"]'); await p.waitForTimeout(400); ok('onglet « Refusées » : la photo refusée avec son motif', /Photo floue/.test(await p.textContent('.nc-prow')));
-await p.click('.nc-prow[data-uid="2"] .nc-acc'); await p.waitForTimeout(900);
-ok('administrateur : la photo refusée peut être acceptée ensuite', (await DB.prepare("SELECT status FROM noel_photos WHERE user_id = 2").all()).results[0].status === 'accepted');
-await p.click('[data-pt="accepted"]'); await p.waitForSelector('.nc-prow .nc-x'); await p.waitForTimeout(400);
-ok('onglet « Acceptées » : le formulaire de carte apparaît (titre, article, dessin)', !!(await p.$('.nc-prow .nc-t')) && !!(await p.$('.nc-prow .nc-art')));
-ok('administrateur : la photo se charge (aperçu)', await p.evaluate(() => !!document.querySelector('.nc-thumb img')));
-await p.evaluate(() => document.querySelector('.nc-admin').scrollIntoView()); await p.screenshot({ path: SHT + 'nc-admin.png' });
-await p.fill('.nc-prow[data-uid="2"] .nc-t', 'Bob de l\'Atelier'); await p.fill('.nc-prow[data-uid="2"] .nc-x', 'Bob est un lutin. Il pense que le salaire est une légende.');
-await p.click('.nc-prow[data-uid="2"] .nc-save'); await p.waitForTimeout(1200);
-ok('administrateur : la carte de Bob est créée depuis l\'écran', (await DB.prepare('SELECT title FROM cards WHERE id = 91000002').all()).results[0]?.title === 'Bob de l\'Atelier');
+await p.evaluate(async () => { localStorage.setItem('wm_noel_sec', 'cartes'); adminTab = 'noel'; tab = 'admin'; await render(); }); await p.waitForSelector('.stu-row', { timeout: 8000 }); await p.waitForTimeout(600);
+ok('administrateur : l\'atelier des cartes liste les photos reçues (le parcours complet est testé à part)', (await p.$$('.stu-row')).length === 2, String((await p.$$('.stu-row')).length));
 // animation du 25
 for (const [w, h] of [[390, 844], [320, 568], [1100, 800]]) {
   await p.setViewportSize({ width: w, height: h });
-  await p.evaluate(async () => { adminTab = 'noel'; tab = 'admin'; await render(); }); await p.waitForSelector('#nc-prev'); await p.click('#nc-prev');
+  await p.evaluate(async () => { localStorage.setItem('wm_noel_sec', 'album'); adminTab = 'noel'; tab = 'admin'; await render(); }); await p.waitForSelector('#nc-prev'); await p.click('#nc-prev');
   await p.waitForSelector('.nc-gift'); await p.waitForTimeout(1300); await p.screenshot({ path: SHT + `nc-25-${w}-a.png` });
   await p.waitForTimeout(2200); await p.screenshot({ path: SHT + `nc-25-${w}-b.png` });
   await p.waitForSelector('#nc-take:not([hidden])', { timeout: 8000 }); await p.waitForTimeout(800); await p.screenshot({ path: SHT + `nc-25-${w}-c.png` });
@@ -103,7 +89,7 @@ for (const [w, h] of [[390, 844], [320, 568], [1100, 800]]) {
 }
 // réception réelle (administrateur : jour simulé 25)
 await p.setViewportSize({ width: 390, height: 844 });
-await p.evaluate(async () => { adminTab = 'noel'; tab = 'admin'; await render(); }); await p.waitForSelector('#nc-give'); await p.click('#nc-give');
+await p.evaluate(async () => { localStorage.setItem('wm_noel_sec', 'album'); adminTab = 'noel'; tab = 'admin'; await render(); }); await p.waitForSelector('#nc-give'); await p.click('#nc-give');
 await p.waitForSelector('#nc-take:not([hidden])', { timeout: 8000 }); await p.click('#nc-take'); await p.waitForSelector('.nc-gcard.got', { timeout: 8000 }); await p.waitForTimeout(700);
 await p.screenshot({ path: SHT + 'nc-25-recu.png' });
 ok('cadeau du 25 : la carte légendaire est dans la collection', (await DB.prepare("SELECT COUNT(*) n FROM inventory WHERE user_id = 1 AND card_id = 90000006").all()).results[0].n == 1);

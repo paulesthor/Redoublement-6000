@@ -101,7 +101,7 @@ export function installNoelCards(d, h) {
   async function setArt(env, id, data) {
     if (data === null) { await run(env, 'DELETE FROM settings WHERE key IN (?, ?)', 'noel_cimg_' + id, 'noel_cimg_v' + id); await run(env, 'UPDATE cards SET image = NULL WHERE id = ?', id); return; }
     data = String(data || '');
-    if (data.length > 330000 || !isJpeg64(data)) bad('Image invalide : JPEG de 250 Ko au plus', 400);
+    if (data.length > PHOTO_MAX || !isJpeg64(data)) bad('Image invalide : un JPEG d\'environ 900 Ko au plus (l\'appli le compresse toute seule)', 400);
     const v = String(now()); await putSetting(env, 'noel_cimg_' + id, data); await putSetting(env, 'noel_cimg_v' + id, v);
     await run(env, 'UPDATE cards SET image = ? WHERE id = ?', `${RENDER_ART(id)}?v=${v}`, id);
   }
@@ -137,10 +137,10 @@ export function installNoelCards(d, h) {
   route('GET', '/api/noel/photos-admin', async ({ env, user }) => {
     admin(user); await ensureGameSchema(env);
     const rows = await all(env, 'SELECT p.user_id, p.ts, p.status, p.reason, u.name FROM noel_photos p JOIN users u ON u.id = p.user_id ORDER BY p.ts');
-    const cards = await all(env, 'SELECT id, title, extract, image FROM cards WHERE id >= ? AND id < ?', PCARD_BASE, PCARD_BASE + 1000000);
+    const cards = await all(env, 'SELECT id, title, extract, image, atk, def FROM cards WHERE id >= ? AND id < ?', PCARD_BASE, PCARD_BASE + 1000000);
     const by = new Map(cards.map(c => [+c.id - PCARD_BASE, c]));
     const base = []; for (const id of Object.keys(ART)) base.push({ id: +id, title: ART[id].t, art: !!(await setting(env, 'noel_cimg_' + id)) });
-    return { open: !(await photosClosed(env)), until: PHOTO_END, reasons: REASONS, photos: rows.map(r => ({ uid: +r.user_id, name: r.name, ts: +r.ts, status: r.status || 'pending', reason: r.reason || null, card: by.has(+r.user_id) ? { title: by.get(+r.user_id).title, extract: by.get(+r.user_id).extract, image: by.get(+r.user_id).image } : null })), orphans: cards.filter(c => !rows.some(r => +r.user_id === +c.id - PCARD_BASE)).map(c => ({ uid: +c.id - PCARD_BASE, title: c.title })), base };
+    return { open: !(await photosClosed(env)), until: PHOTO_END, reasons: REASONS, photos: rows.map(r => ({ uid: +r.user_id, name: r.name, ts: +r.ts, status: r.status || 'pending', reason: r.reason || null, card: by.has(+r.user_id) ? { title: by.get(+r.user_id).title, extract: by.get(+r.user_id).extract, image: by.get(+r.user_id).image, atk: +by.get(+r.user_id).atk, def: +by.get(+r.user_id).def } : null })), orphans: cards.filter(c => !rows.some(r => +r.user_id === +c.id - PCARD_BASE)).map(c => ({ uid: +c.id - PCARD_BASE, title: c.title })), base };
   });
   route('GET', '/api/noel/photo-img/:uid', async ({ env, user, params }) => {
     admin(user); const p = await one(env, 'SELECT data FROM noel_photos WHERE user_id = ?', +params.uid);
@@ -169,7 +169,9 @@ export function installNoelCards(d, h) {
     const ph = await one(env, 'SELECT status FROM noel_photos WHERE user_id = ?', uid);
     if (ph && ph.status !== 'accepted') bad('Valide d\'abord la photo de ce joueur (Accepter)', 400);
     const id = PCARD_BASE + uid, s = stats(title, 'ultra', 0);
-    await run(env, "INSERT INTO cards (id, title, extract, image, url, views, rarity, atk, def, shiny, enriched) VALUES (?,?,?,?,?,?,?,?,?,0,2) ON CONFLICT (id) DO UPDATE SET title = excluded.title, extract = excluded.extract", id, title, extract, null, '', 800, 'ultra', s.atk, s.def);
+    const stat = v => { if (v === undefined || v === null || v === '') return null; const n = Math.round(+v); if (!Number.isFinite(n) || n < 0 || n > 15000) bad('Attaque et défense : un nombre entre 0 et 15 000', 400); return n; };
+    const atk = stat(body.atk), def = stat(body.def);   // non renseignées : valeurs calculées d'après le titre (carte ultra rare : 7 000 à 9 000) ; en mise à jour, les valeurs actuelles sont gardées
+    await run(env, "INSERT INTO cards (id, title, extract, image, url, views, rarity, atk, def, shiny, enriched) VALUES (?,?,?,?,?,?,?,?,?,0,2) ON CONFLICT (id) DO UPDATE SET title = excluded.title, extract = excluded.extract, atk = COALESCE(?, cards.atk), def = COALESCE(?, cards.def)", id, title, extract, null, '', 800, 'ultra', atk ?? s.atk, def ?? s.def, atk, def);
     if (body.data !== undefined) await setArt(env, id, body.data); else { const v = await setting(env, 'noel_cimg_v' + id); if (v) await run(env, 'UPDATE cards SET image = ? WHERE id = ?', `${RENDER_ART(id)}?v=${v}`, id); }
     await run(env, 'UPDATE inventory SET nk = ? WHERE card_id = ?', title.toLowerCase(), id);
     return { ok: true, id };

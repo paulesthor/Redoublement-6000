@@ -104,6 +104,13 @@ ok('carte de joueur : article, image servie par le jeu, rareté ultra, jamais r�
 [s] = await call(null, 'GET', card.image.split('?')[0]); ok('image de la carte : publique (cartoon seulement)', s === 200);
 [s] = await call(null, 'GET', '/api/noel/card/' + (PCARD_BASE + alice)); ok('image inexistante : 404', s === 404);
 [s] = await call(null, 'GET', '/api/noel/card/1234'); ok('image hors plage de Noël : 404', s === 404);
+[s, r] = await call(A, 'POST', '/api/noel/pcard', { uid: bob, title: 'Bob de l\'Atelier', extract: ART, atk: 8123, def: 7456 }); const cs = (await q('SELECT atk, def FROM cards WHERE id = ?', PCARD_BASE + bob))[0];
+ok('carte de joueur : attaque et défense choisies par l\'administrateur', s === 200 && +cs.atk === 8123 && +cs.def === 7456, J(cs));
+[s, r] = await call(A, 'POST', '/api/noel/pcard', { uid: bob, title: 'Bob de l\'Atelier', extract: 'Texte corrigé.' }); const cs2 = (await q('SELECT atk, def, extract FROM cards WHERE id = ?', PCARD_BASE + bob))[0];
+ok('mise à jour sans attaque ni défense : les valeurs actuelles sont gardées', +cs2.atk === 8123 && +cs2.def === 7456 && cs2.extract === 'Texte corrigé.', J(cs2));
+[s, r] = await call(A, 'POST', '/api/noel/pcard', { uid: bob, title: 'Bob de l\'Atelier', extract: 'x', atk: 99999 }); ok('attaque hors limites (au-delà de 15 000) refusée', s === 400, J([s, r]));
+[s, r] = await call(A, 'POST', '/api/noel/pcard', { uid: bob, title: 'Bob de l\'Atelier', extract: 'x', def: -5 }); ok('défense négative refusée', s === 400);
+[s, r] = await call(A, 'GET', '/api/noel/photos-admin'); ok('la liste administrateur renvoie l\'attaque et la défense de la carte', r.photos[0].card && +r.photos[0].card.atk === 8123 && +r.photos[0].card.def === 7456, J(r.photos[0].card));
 [s, r] = await call(B, 'GET', '/api/noel/photo'); ok('le joueur voit sa carte une fois créée', r.card && r.card.title === 'Bob de l\'Atelier', J(r));
 [s, r] = await call(A, 'GET', '/api/noel/hotte'); ok('hotte : la carte du joueur entre dans la réserve de tirage (6 cartes)', r.pool === 6, J(r));
 [s, r] = await call(A, 'POST', '/api/noel/pcard', { uid: bob, title: 'Bob de l\'Atelier (2)', extract: ART }); const card2 = (await q('SELECT title, image FROM cards WHERE id = ?', PCARD_BASE + bob))[0];

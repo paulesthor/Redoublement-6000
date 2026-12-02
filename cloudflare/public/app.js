@@ -19,7 +19,7 @@ const store = {
     document.cookie = 'wm_token=; max-age=0; path=/';
   },
 };
-const BUILD = '11.25';   // numéro de build de l'interface (affiché en bas du profil)
+const BUILD = '11.27';   // numéro de build de l'interface (affiché en bas du profil)
 // journal discret (40 derniers évènements) : sert à comprendre un écran blanc ou un rechargement ; visible en touchant 5 fois la ligne « Build » du profil
 const LOADED = new Date();
 const hms = d => d.toLocaleTimeString('fr-FR');
@@ -2731,7 +2731,11 @@ const NOEL_MONTH = 'déc.';
 /** Panneaux d'administration de Noël (état, aperçu, Atelier des lutins, cartes, photos) : écran Administration et onglet Noël. */
 async function noelAdminPanels(box, again) {
   const day = prefOf('wm_noel_day') || '', n = await api('/noel' + (day !== '' ? '?day=' + day : '')), hd = await api('/noel/atel/heads-admin');
-  box.innerHTML = `<div class="panel"><h3 style="margin:0 0 6px">Noël : calendrier de l'avent</h3>
+  let cnt = null; try { if (!window.NoelCards) await loadScript('/noelcards.js'); cnt = await window.NoelCards.counts(ncCtx()); } catch { /* compteurs facultatifs */ }
+  const SECS = [['cartes', 'Cartes de joueurs', cnt ? cnt.validate + cnt.create : 0], ['cal', 'Calendrier', 0], ['album', 'Album et 25 décembre', 0], ['atel', 'Atelier', 0]];
+  let sec = ''; try { sec = localStorage.getItem('wm_noel_sec') || ''; } catch { /* ignoré */ } if (!SECS.some(x => x[0] === sec)) sec = 'cartes';
+  box.innerHTML = `<div class="pq-tabs stu-secs" id="nl-secs">${SECS.map(([k, l, c]) => `<button data-sec="${k}" class="${k === sec ? 'on' : ''}">${l}${c ? ` <i class="stu-badge">${c}</i>` : ''}</button>`).join('')}</div>
+  <section data-sec="cal" ${sec === 'cal' ? '' : 'hidden'}><div class="panel"><h3 style="margin:0 0 6px">Noël : calendrier de l'avent</h3>
     <p class="mut" style="margin:0 0 10px;font-size:13px">État : <b>${n.on ? (n.scope === 'all' ? 'ouvert à tous' : 'ouvert pour toi seul') : 'fermé'}</b> · du 1er au 24 décembre, fin le 25 à 18 h. ${n.opened} porte${n.opened > 1 ? 's' : ''} ouverte${n.opened > 1 ? 's' : ''} par ton compte.</p>
     <div class="row"><button class="plain" id="nl-me" style="flex:1">Ouvrir pour moi seul</button><button class="plain" id="nl-all" style="flex:1">Lancer pour tous</button></div>
     <button class="plain" id="nl-off" style="width:100%;margin-top:8px" ${n.on ? '' : 'disabled'}>Fermer l'événement</button>
@@ -2740,12 +2744,14 @@ async function noelAdminPanels(box, again) {
     <div class="row"><button class="plain" id="nl-xon" style="flex:1" ${n.xAll ? 'disabled' : ''}>Lancer le reste pour tous</button><button class="plain" id="nl-xoff" style="flex:1" ${n.xAll ? '' : 'disabled'}>Retirer le reste</button></div>
     <label class="fld" style="margin-top:12px">Aperçu : simuler le jour du calendrier<input id="nl-day" type="number" min="0" max="24" placeholder="vide = vraie date" value="${esc(day)}"></label>
     <p class="mut" style="margin:0 0 8px;font-size:12px">Réservé à toi : les joueurs ont toujours la vraie date. Sert à tester les portes avant le 1er décembre.</p>
-    <button id="nl-see" style="width:100%">Voir le calendrier</button></div>
-    <div class="panel" style="margin-top:12px"><h3 style="margin:0 0 6px">Atelier des lutins : les deux têtes</h3>
+    <button id="nl-see" style="width:100%">Voir le calendrier</button></div></section>
+    <section data-sec="atel" ${sec === 'atel' ? '' : 'hidden'}><div class="panel"><h3 style="margin:0 0 6px">Atelier des lutins : les deux têtes</h3>
     <p class="mut" style="margin:0 0 10px;font-size:12.5px">Deux photos recadrées sont déjà enregistrées. Elles ne s'affichent que si tu confirmes que les deux joueurs sont d'accord ; tu peux les retirer à tout moment en décochant.</p>
     <label class="switch"><span>Affichage des têtes<small>Les deux joueurs ont donné leur accord</small></span><input type="checkbox" id="nl-hok" ${hd.ok ? 'checked' : ''}></label>
     <div class="row" style="margin-top:8px"><label class="plain" style="flex:1;text-align:center;cursor:pointer">Remplacer la tête 1<input type="file" accept="image/*" id="nl-h0" hidden></label><label class="plain" style="flex:1;text-align:center;cursor:pointer">Remplacer la tête 2<input type="file" accept="image/*" id="nl-h1" hidden></label></div>
-    <div class="row" style="margin-top:8px"><button class="plain" id="nl-hr0" style="flex:1" ${hd.custom[0] ? '' : 'disabled'}>Revenir à l'origine (1)</button><button class="plain" id="nl-hr1" style="flex:1" ${hd.custom[1] ? '' : 'disabled'}>Revenir à l'origine (2)</button></div></div>`;
+    <div class="row" style="margin-top:8px"><button class="plain" id="nl-hr0" style="flex:1" ${hd.custom[0] ? '' : 'disabled'}>Revenir à l'origine (1)</button><button class="plain" id="nl-hr1" style="flex:1" ${hd.custom[1] ? '' : 'disabled'}>Revenir à l'origine (2)</button></div></div></section>
+    <section data-sec="cartes" id="nc-studio" ${sec === 'cartes' ? '' : 'hidden'}></section><section data-sec="album" id="nc-album" ${sec === 'album' ? '' : 'hidden'}></section>`;
+  box.querySelectorAll('#nl-secs [data-sec]').forEach(b => b.onclick = () => { try { localStorage.setItem('wm_noel_sec', b.dataset.sec); } catch { /* ignoré */ } box.querySelectorAll('#nl-secs [data-sec]').forEach(x => x.classList.toggle('on', x === b)); box.querySelectorAll('section[data-sec]').forEach(x => { x.hidden = x.dataset.sec !== b.dataset.sec; }); });
   $('#nl-hok').onchange = safe(async e => { await api('/noel/atel/heads-ok', { ok: e.target.checked }); toast(e.target.checked ? 'Têtes affichées' : 'Têtes masquées', 'ok'); });
   for (const k of [0, 1]) {
     $('#nl-hr' + k).onclick = safe(async () => { await api('/noel/atel/head', { slot: k, data: null }); toast('Tête d\'origine rétablie', 'ok'); again(); });
@@ -2760,8 +2766,7 @@ async function noelAdminPanels(box, again) {
   $('#nl-off').onclick = safe(async () => { if (!(await ask('Fermer l\'événement de Noël ?', [], { ok: 'Fermer' }))) return; await set(false, 'admin', 'Noël fermé'); });
   $('#nl-day').onchange = e => { const v = e.target.value.trim(); try { v === '' ? localStorage.removeItem('wm_noel_day') : localStorage.setItem('wm_noel_day', String(Math.max(0, Math.min(24, +v || 0)))); } catch { /* stockage indisponible */ } };
   $('#nl-see').onclick = () => { tab = 'noelcal'; render(); };
-  box.insertAdjacentHTML('beforeend', '<div id="nc-admin" style="margin-top:12px"></div>');
-  try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.admin($('#nc-admin'), ncCtx()); } catch (e) { $('#nc-admin').innerHTML = '<p class="mut">Cartes de Noël indisponibles : ' + esc(e.message) + '</p>'; }
+  try { if (!window.NoelCards) await loadScript('/noelcards.js'); await Promise.all([window.NoelCards.studio($('#nc-studio'), ncCtx()), window.NoelCards.album($('#nc-album'), ncCtx())]); } catch (e) { $('#nc-studio').innerHTML = '<p class="mut">Cartes de Noël indisponibles : ' + esc(e.message) + '</p>'; }
 }
 /** Onglet Noël (administrateur, activé dans Réglages) : tout l'événement au même endroit. */
 const noelTab = () => !!me?.admin && prefOf('wm_noel_tab') === '1';
