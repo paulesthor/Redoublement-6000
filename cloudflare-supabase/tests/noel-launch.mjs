@@ -17,9 +17,27 @@ ok('lancement du 2 décembre : les portes 1 et 2 sont ouvrables', await open_(B)
 [s, r] = await call(B, 'GET', '/api/me'); ok('le joueur a l\'indicateur du calendrier mais pas celui du reste', r.noel === 1 && r.noelx === undefined, J([r.noel, r.noelx]));
 [s, r] = await call(B, 'POST', '/api/noel/door', { n: 1 }); ok('la porte 1 s\'ouvre pour un joueur', s === 200 && r.reward.coins === DOORS[0].coins, J([s, r]));
 [s, r] = await call(B, 'POST', '/api/noel/door', { n: 2 }); ok('la porte 2 aussi', s === 200);
-for (const [m, path, body] of [['GET', '/api/noel/snow?n=2'], ['GET', '/api/noel/atel?n=2'], ['GET', '/api/noel/hotte'], ['POST', '/api/noel/hotte', { n: 1 }], ['GET', '/api/noel/photo'], ['POST', '/api/noel/photo', { data: JPG, consent: true }], ['POST', '/api/noel/gift', {}]]) {
+for (const [m, path, body] of [['GET', '/api/noel/snow?n=2'], ['GET', '/api/noel/atel?n=2'], ['GET', '/api/noel/hotte'], ['POST', '/api/noel/hotte', { n: 1 }], ['POST', '/api/noel/gift', {}]]) {
   [s, r] = await call(B, m, path, body); ok(`« le reste » fermé pour un joueur : ${m} ${path.split('?')[0]} refusé`, s === 403, J([s, r.error]));
 }
+console.log('— photos : ouvertes dès le calendrier, validées par l\'administrateur, jamais visibles des autres');
+[s, r] = await call(B, 'GET', '/api/noel'); ok('l\'état du calendrier indique que l\'envoi de photos est ouvert, avec la date limite', r.photos.open === true && r.photos.until === Date.parse('2026-12-09T23:59:59+01:00'), J(r.photos));
+[s, r] = await call(B, 'GET', '/api/noel/photo'); ok('un joueur peut accéder à l\'envoi de photo sans « le reste »', s === 200 && r.open === true && r.sent === false, J([s, r]));
+[s, r] = await call(B, 'POST', '/api/noel/photo', { data: JPG }); ok('envoi sans accepter les conditions : refusé', s === 400);
+[s, r] = await call(B, 'POST', '/api/noel/photo', { data: JPG, consent: true }); ok('envoi avec consentement : « en attente »', s === 200 && r.status === 'pending', J(r));
+const CL = await mk('Eva');
+[s, r] = await call(CL, 'GET', '/api/noel/photo'); ok('un autre joueur ne voit pas la photo des autres (il n\'a rien envoyé)', r.sent === false && r.status === null);
+[s] = await call(CL, 'GET', '/api/noel/photo-img/' + (await q("SELECT id FROM users WHERE name = 'Bob'"))[0].id); ok('la photo d\'un joueur est inaccessible aux autres joueurs', s === 403);
+[s] = await call(B, 'GET', '/api/noel/photo-img/' + (await q("SELECT id FROM users WHERE name = 'Bob'"))[0].id); ok('… et même à son propriétaire (seul l\'administrateur la voit)', s === 403);
+[s, r] = await call(A, 'POST', '/api/noel/photos-open', { open: false }); [s, r] = await call(B, 'GET', '/api/noel/photo'); ok('l\'administrateur peut fermer l\'envoi de photos', s === 403);
+[s, r] = await call(B, 'GET', '/api/noel'); ok('… l\'état le signale', r.photos.open === false);
+[s, r] = await call(A, 'POST', '/api/noel/photos-open', { open: true }); [s, r] = await call(B, 'GET', '/api/noel/photo'); ok('… et la rouvrir', s === 200 && r.sent === true);
+setDay(10);
+[s, r] = await call(B, 'GET', '/api/noel/photo'); ok('après le mercredi 9 : le joueur voit toujours sa photo et son statut', s === 200 && r.open === false && r.sent === true && r.status === 'pending', J(r));
+[s, r] = await call(CL, 'POST', '/api/noel/photo', { data: JPG, consent: true }); ok('après la date limite : un nouvel envoi est refusé', s === 403 && /date limite/.test(r.error), J([s, r]));
+[s, r] = await call(CL, 'GET', '/api/noel/photo'); ok('… et le bloc se ferme pour qui n\'a rien envoyé', r.open === false && r.sent === false);
+[s, r] = await call(A, 'POST', '/api/noel/photo-review', { uid: (await q("SELECT id FROM users WHERE name = 'Bob'"))[0].id, decision: 'accept' }); ok('l\'administrateur peut encore valider après la date limite', s === 200);
+setDay(2);
 [s, r] = await call(B, 'GET', '/api/albums'); ok('l\'album de Noël est invisible pour un joueur', !r.albums.some(a => a.id === 'noel'));
 [s, r] = await call(B, 'GET', '/api/noel/gift'); ok('cadeau du 25 : indisponible', r.available === false);
 [s, r] = await call(A, 'GET', '/api/noel'); ok('l\'administrateur voit Noël comme un joueur par défaut (calendrier seul)', r.on === true && r.extras === false && r.xAll === false && r.xPreview === false, J(r));

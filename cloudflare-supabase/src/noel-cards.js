@@ -7,6 +7,8 @@ export const NCARD = { renne: 90000001, sapin: 90000002, jesus: 90000003, marie:
 export const PCARD_BASE = 91000000;                       // carte d'un joueur = PCARD_BASE + identifiant du joueur
 export const HOTTE_COST = 60;                             // flocons par tirage
 export const GIFT_DAY = '2026-12-25';
+export const PHOTO_END = Date.parse('2026-12-09T23:59:59+01:00');   // date limite d'envoi des photos : mercredi 9 décembre, minuit (heure de Paris)
+const REASONS = ['Visage pas visible', 'Photo floue', 'Contenu inapproprié'];
 const RENDER_ART = id => `/api/noel/card/${id}`;
 const ART = {
   [NCARD.renne]: { t: 'Renne du Père Noël', x: 'Le renne du Père Noël est un cervidé de la famille des rennes, employé à temps plein à la livraison de cadeaux. Il ne perçoit aucune rémunération, au motif que le nez rouge de l\'un d\'eux « fait déjà beaucoup ». Une grève des rennes est régulièrement annoncée chaque 24 décembre, puis réprimée avant la tombée de la nuit.' },
@@ -19,7 +21,7 @@ const ART = {
 const ALBUM_IDS = [NCARD.renne, NCARD.sapin, NCARD.jesus, NCARD.marie, NCARD.noah];   // la carte du 25 n'est pas dans l'album : c'est le cadeau
 
 export function installNoelCards(d, h) {
-  const { route, bad, one, all, run, st, ensureGameSchema, now, addCard, stats } = d, { isOn, setting, putSetting, prog } = h;
+  const { route, bad, one, all, run, st, ensureGameSchema, now, addCard, stats } = d, { isOn, calOn, setting, putSetting, prog } = h;
   const isJpeg64 = data => { if (!/^[A-Za-z0-9+/=]+$/.test(data)) return false; try { const b = atob(data.slice(0, 8)); return b.charCodeAt(0) === 0xFF && b.charCodeAt(1) === 0xD8; } catch { return false; } };
   let seeded = false;
   /** Crée (une fois) les cartes de l'album dans la base. */
@@ -108,34 +110,54 @@ export function installNoelCards(d, h) {
     await setArt(env, id, body.data === null ? null : body.data); return { ok: true };
   });
 
-  // ───── Photos des joueurs et cartes personnelles ─────
+  // ───── Photos des joueurs : facultatives, validées une par une par l'administrateur, jamais visibles des autres joueurs ─────
+  const photosClosed = async env => (await setting(env, 'noel_photos')) === 'off';
+  /** Le calendrier doit être ouvert pour le joueur ; l'envoi de photos ne dépend PAS du reste de Noël (hotte, album, jeux). */
+  const photoGate = async (env, user) => {
+    if (!(await calOn(env, user))) bad('Le calendrier de Noël n\'est pas ouvert', 403);
+    if (!user.is_admin && await photosClosed(env)) bad('L\'envoi de photos est fermé', 403);
+    await ensureCards(env);
+  };
   route('GET', '/api/noel/photo', async ({ env, user }) => {
-    await gate(env, user);
-    const p = await one(env, 'SELECT ts FROM noel_photos WHERE user_id = ?', user.id), c = await one(env, 'SELECT id, title, image FROM cards WHERE id = ?', PCARD_BASE + user.id);
-    return { sent: !!p, ts: p?.ts ?? null, card: c ? cardOut(c) : null };
+    await photoGate(env, user);
+    const p = await one(env, 'SELECT ts, status, reason FROM noel_photos WHERE user_id = ?', user.id), c = await one(env, 'SELECT id, title, image FROM cards WHERE id = ?', PCARD_BASE + user.id);
+    return { open: Date.now() <= PHOTO_END, until: PHOTO_END, sent: !!p, ts: p?.ts ?? null, status: p ? (p.status || 'pending') : null, reason: p?.status === 'refused' ? (p.reason || null) : null, card: c && p?.status === 'accepted' ? cardOut(c) : null };
   });
   route('POST', '/api/noel/photo', async ({ env, user, body }) => {
-    await gate(env, user);
-    if (body.consent !== true) bad('Il faut accepter que ta photo serve à créer ta carte', 400);
+    await photoGate(env, user);
+    if (Date.now() > PHOTO_END && !user.is_admin) bad('La date limite est dépassée : le Père Noël a fermé boutique.', 403);
+    if (body.consent !== true) bad('Il faut accepter les conditions pour envoyer ta photo', 400);
     const data = String(body.data || '');
     if (data.length > 330000 || !isJpeg64(data)) bad('Photo invalide : JPEG de 250 Ko au plus', 400);
-    await run(env, 'INSERT INTO noel_photos (user_id, data, ts) VALUES (?,?,?) ON CONFLICT (user_id) DO UPDATE SET data = excluded.data, ts = excluded.ts', user.id, data, now());
-    return { ok: true };
+    await run(env, "INSERT INTO noel_photos (user_id, data, ts, status, reason, reviewed) VALUES (?,?,?,'pending',NULL,NULL) ON CONFLICT (user_id) DO UPDATE SET data = excluded.data, ts = excluded.ts, status = 'pending', reason = NULL, reviewed = NULL", user.id, data, now());
+    return { ok: true, status: 'pending' };
   });
-  route('POST', '/api/noel/photo/delete', async ({ env, user }) => { await gate(env, user); await run(env, 'DELETE FROM noel_photos WHERE user_id = ?', user.id); return { ok: true }; });
+  route('POST', '/api/noel/photo/delete', async ({ env, user }) => { await photoGate(env, user); await run(env, 'DELETE FROM noel_photos WHERE user_id = ?', user.id); return { ok: true }; });
   route('GET', '/api/noel/photos-admin', async ({ env, user }) => {
     admin(user); await ensureGameSchema(env);
-    const rows = await all(env, 'SELECT p.user_id, p.ts, u.name FROM noel_photos p JOIN users u ON u.id = p.user_id ORDER BY p.ts');
+    const rows = await all(env, 'SELECT p.user_id, p.ts, p.status, p.reason, u.name FROM noel_photos p JOIN users u ON u.id = p.user_id ORDER BY p.ts');
     const cards = await all(env, 'SELECT id, title, extract, image FROM cards WHERE id >= ? AND id < ?', PCARD_BASE, PCARD_BASE + 1000000);
     const by = new Map(cards.map(c => [+c.id - PCARD_BASE, c]));
     const base = []; for (const id of Object.keys(ART)) base.push({ id: +id, title: ART[id].t, art: !!(await setting(env, 'noel_cimg_' + id)) });
-    return { photos: rows.map(r => ({ uid: +r.user_id, name: r.name, ts: +r.ts, card: by.has(+r.user_id) ? { title: by.get(+r.user_id).title, extract: by.get(+r.user_id).extract, image: by.get(+r.user_id).image } : null })), orphans: cards.filter(c => !rows.some(r => +r.user_id === +c.id - PCARD_BASE)).map(c => ({ uid: +c.id - PCARD_BASE, title: c.title })), base };
+    return { open: !(await photosClosed(env)), until: PHOTO_END, reasons: REASONS, photos: rows.map(r => ({ uid: +r.user_id, name: r.name, ts: +r.ts, status: r.status || 'pending', reason: r.reason || null, card: by.has(+r.user_id) ? { title: by.get(+r.user_id).title, extract: by.get(+r.user_id).extract, image: by.get(+r.user_id).image } : null })), orphans: cards.filter(c => !rows.some(r => +r.user_id === +c.id - PCARD_BASE)).map(c => ({ uid: +c.id - PCARD_BASE, title: c.title })), base };
   });
   route('GET', '/api/noel/photo-img/:uid', async ({ env, user, params }) => {
     admin(user); const p = await one(env, 'SELECT data FROM noel_photos WHERE user_id = ?', +params.uid);
     if (!p) return new Response('', { status: 404 });
     return new Response(Uint8Array.from(atob(p.data), c => c.charCodeAt(0)), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } });
   });
+  /** Validation d'une photo par l'administrateur : accepter, refuser (avec un motif montré au joueur) ou remettre en attente. */
+  route('POST', '/api/noel/photo-review', async ({ env, user, body }) => {
+    admin(user); await ensureGameSchema(env);
+    const uid = Math.floor(+body.uid), p = await one(env, 'SELECT user_id FROM noel_photos WHERE user_id = ?', uid);
+    if (!p) bad('Photo introuvable', 404);
+    const decision = { accept: 'accepted', refuse: 'refused', pending: 'pending' }[body.decision];
+    if (!decision) bad('Décision inconnue', 400);
+    const reason = decision === 'refused' ? (String(body.reason || '').trim().slice(0, 80) || 'Photo non retenue') : null;
+    await run(env, 'UPDATE noel_photos SET status = ?, reason = ?, reviewed = ? WHERE user_id = ?', decision, reason, now(), uid);
+    return { ok: true, status: decision, reason };
+  });
+  route('POST', '/api/noel/photos-open', async ({ env, user, body }) => { admin(user); await putSetting(env, 'noel_photos', body.open ? 'on' : 'off'); return { ok: true, open: !!body.open }; });
   route('POST', '/api/noel/pcard', async ({ env, user, body }) => {
     admin(user); await ensureCards(env);
     const uid = Math.floor(+body.uid), who = await one(env, 'SELECT id, name FROM users WHERE id = ? AND is_bot = 0', uid);
@@ -143,6 +165,8 @@ export function installNoelCards(d, h) {
     if (body.remove) { await run(env, 'DELETE FROM inventory WHERE card_id = ?', PCARD_BASE + uid); await run(env, 'DELETE FROM cards WHERE id = ?', PCARD_BASE + uid); await run(env, 'DELETE FROM settings WHERE key IN (?, ?)', 'noel_cimg_' + (PCARD_BASE + uid), 'noel_cimg_v' + (PCARD_BASE + uid)); return { ok: true }; }
     const title = String(body.title || '').trim().slice(0, 80), extract = String(body.extract || '').trim().slice(0, 4000);
     if (title.length < 2) bad('Titre de l\'article manquant', 400);
+    const ph = await one(env, 'SELECT status FROM noel_photos WHERE user_id = ?', uid);
+    if (ph && ph.status !== 'accepted') bad('Valide d\'abord la photo de ce joueur (Accepter)', 400);
     const id = PCARD_BASE + uid, s = stats(title, 'ultra', 0);
     await run(env, "INSERT INTO cards (id, title, extract, image, url, views, rarity, atk, def, shiny, enriched) VALUES (?,?,?,?,?,?,?,?,?,0,2) ON CONFLICT (id) DO UPDATE SET title = excluded.title, extract = excluded.extract", id, title, extract, null, '', 800, 'ultra', s.atk, s.def);
     if (body.data !== undefined) await setArt(env, id, body.data); else { const v = await setting(env, 'noel_cimg_v' + id); if (v) await run(env, 'UPDATE cards SET image = ? WHERE id = ?', `${RENDER_ART(id)}?v=${v}`, id); }

@@ -5,7 +5,7 @@ import { dayKey } from './game.js';
 import './snowphys.js';
 import './elfsim.js';
 import { HEADS } from './noel-heads.js';
-import { installNoelCards } from './noel-cards.js';
+import { installNoelCards, PHOTO_END } from './noel-cards.js';
 
 export const NOEL = { START: Date.parse('2026-12-01T00:00:00+01:00'), END: Date.parse('2026-12-25T18:00:00+01:00'), DOORS: 24, LAUNCH: 2 };   // LAUNCH : jour du calendrier au moment du lancement public (2 décembre)
 // Récompenses PROVISOIRES (à équilibrer avec le reste de l'événement) : wikibidou du jeu normal et paquets du jeu normal.
@@ -89,7 +89,7 @@ export function installNoel(d) {
     const launch = await launchOf(env), rows = await d.all(env, "SELECT key FROM event_claims WHERE user_id = ? AND key LIKE 'nl:door:%'", user.id);
     const done = new Set(rows.map(r => +r.key.split(':')[2]));
     return {
-      on: await isOn(env, user), extras: await extrasOn(env, user), xAll: (await setting(env, 'noel_extras')) === 'all', xPreview: (await setting(env, 'noel_extras_admin')) === '1', scope: (await setting(env, 'noel_private')) === '1' || (await setting(env, 'noel_on')) === null && legacy() ? 'admin' : 'all', start: NOEL.START, end: NOEL.END, today: day, simulated: user.is_admin && day !== doorToday(),
+      on: await isOn(env, user), extras: await extrasOn(env, user), xAll: (await setting(env, 'noel_extras')) === 'all', photos: { open: (await setting(env, 'noel_photos')) !== 'off' && Date.now() <= PHOTO_END, until: PHOTO_END }, xPreview: (await setting(env, 'noel_extras_admin')) === '1', scope: (await setting(env, 'noel_private')) === '1' || (await setting(env, 'noel_on')) === null && legacy() ? 'admin' : 'all', start: NOEL.START, end: NOEL.END, today: day, simulated: user.is_admin && day !== doorToday(),
       opened: done.size, total: NOEL.DOORS, launch, late: launch > 1 ? launch - 1 : 0, grace: launch > 1 && day >= launch && day <= launch + 1,
       doors: DOORS.map(o => ({ n: o.n, opened: done.has(o.n), openable: canOpen(o.n, day, launch) && !done.has(o.n), missed: !done.has(o.n) && o.n <= day && !canOpen(o.n, day, launch), ...(done.has(o.n) ? { coins: o.coins, packs: o.packs, text: o.text } : {}) })),
     };
@@ -205,6 +205,6 @@ export function installNoel(d) {
     if (body.on && body.scope === 'all' && doorToday() >= 1 && !(await setting(env, 'noel_launch'))) await putSetting(env, 'noel_launch', String(doorToday()));   // jour du premier lancement pour tous : sert au rattrapage des portes déjà passées
     return state(env, user, doorToday());
   });
-  const nc = installNoelCards(d, { isOn: extrasOn, setting, putSetting, prog });   // cartes, hotte, photos, cadeau du 25 : « le reste »
+  const nc = installNoelCards(d, { isOn: extrasOn, calOn: isOn, setting, putSetting, prog });   // cartes, hotte, photos, cadeau du 25 : « le reste »
   return { isOn, extrasOn, album: nc.album, ensureCards: nc.ensureCards };
 }

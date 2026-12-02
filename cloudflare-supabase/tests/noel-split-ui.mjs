@@ -42,7 +42,7 @@ await p.screenshot({ path: SHT + 'split-accueil.png' });
 await p.evaluate(async () => { tab = 'noelcal'; await render(); }); await p.waitForSelector('.nl-grid'); await p.waitForTimeout(900);
 ok('calendrier : 24 portes affichées', (await p.$$('.nl-door')).length === 24);
 ok('calendrier : aucun jeu (Tir au patron, Atelier)', !(await p.$('.nl-game')) && !(await p.$('#sg-open')) && !(await p.$('#el-open')));
-ok('calendrier : ni hotte, ni album, ni envoi de photo', !(await p.$('.nc-block')) && !(await p.$('.nc-mine')) && !/hotte|photo/i.test(await p.textContent('#view')), (await p.textContent('#view')).slice(-120));
+ok('calendrier : ni hotte ni album, mais le bloc « Surprise de Noël » (photo facultative)', !(await p.$('.nc-block')) && !!(await p.$('#pq')) && !/hotte/i.test(await p.textContent('#view')), (await p.textContent('#view')).slice(-120));
 ok('calendrier : le rattrapage du lancement est actif (portes 1 et 2)', (await p.$$('.nl-door.today, .nl-door.late')).length >= 1);
 const over = await p.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1); ok('aucun débordement horizontal', !over);
 await p.screenshot({ path: SHT + 'split-calendrier.png' });
@@ -51,7 +51,7 @@ ok('albums : pas d\'album de Noël pour un joueur', !/Noël/.test(await p.textCo
 // l'administrateur voit d'abord comme un joueur (calendrier seul), puis tout avec l'aperçu
 let pa = await mkT(A, { wm_ussr_ui: '0', wm_noel_day: '9' });
 await pa.evaluate(async () => { await refreshMe(); tab = 'noelcal'; await render(); }); await pa.waitForSelector('.nl-grid'); await pa.waitForTimeout(900);
-ok('administrateur : par défaut il voit seulement le calendrier, comme un joueur', !(await pa.$('.nl-game')) && !(await pa.$('.nc-block')) && !(await pa.$('.nc-mine')));
+ok('administrateur : par défaut il voit seulement le calendrier, comme un joueur', !(await pa.$('.nl-game')) && !(await pa.$('.nc-block')));
 await call(A, 'POST', '/api/noel/set', { on: true, scope: 'all', preview: true });
 await pa.evaluate(async () => { await refreshMe(); tab = 'noelcal'; await render(); }); await pa.waitForSelector('.nl-grid'); await pa.waitForTimeout(900);
 ok('administrateur avec l\'aperçu : jeux, hotte et ma carte visibles', !!(await pa.$('.nl-game')) && !!(await pa.$('.nc-block')));

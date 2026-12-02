@@ -19,7 +19,7 @@ const store = {
     document.cookie = 'wm_token=; max-age=0; path=/';
   },
 };
-const BUILD = '11.19';   // numéro de build de l'interface (affiché en bas du profil)
+const BUILD = '11.20';   // numéro de build de l'interface (affiché en bas du profil)
 // journal discret (40 derniers évènements) : sert à comprendre un écran blanc ou un rechargement ; visible en touchant 5 fois la ligne « Build » du profil
 const LOADED = new Date();
 const hms = d => d.toLocaleTimeString('fr-FR');
@@ -2786,8 +2786,10 @@ views.noelcal = async v => {
     <div class="nl-grid">${n.doors.map(d => `<button class="nl-door ${d.opened ? 'open' : d.openable ? (d.n === n.today ? 'today' : 'late') : d.missed ? 'miss' : 'lock'}" data-n="${d.n}" ${d.opened || d.openable ? '' : 'disabled'} aria-label="Porte ${d.n}${d.opened ? ' ouverte' : d.openable ? ' à ouvrir' : d.missed ? ' manquée' : ' fermée'}">
       <span class="nl-n">${d.n}</span><span class="nl-knob"></span>${d.opened ? `<span class="nl-got">${d.coins ? '+' + d.coins : ''}${d.packs ? ' · ' + d.packs + ' pq' : ''}</span>` : d.openable ? `<span class="nl-tag">${d.n === n.today ? 'Aujourd\'hui' : 'Dernier jour'}</span>` : d.missed ? '<span class="nl-tag">Manquée</span>' : `<span class="nl-tag">${d.n} ${NOEL_MONTH}</span>`}</button>`).join('')}</div>
     ${n.today >= 1 && n.extras ? `<div class="nl-game"><div><b>Tir au patron</b><span>Niveau ${n.today} : cinq boules de neige, des cibles qui ne l'ont pas volé. Des flocons à la clé.</span></div><button class="ic-go" id="sg-open">Jouer</button></div><div class="nl-game"><div><b>L'Atelier des lutins</b><span>Deux lutins, un tapis roulant, des cadeaux à la chaîne. Le sifflet accélère la cadence, et la rancœur aussi.</span></div><button class="ic-go" id="el-open">Jouer</button></div>` : ''}
+    <div id="nl-photo"></div>
     <div id="nl-extra"></div>
     <p class="mut" style="text-align:center;font-size:12.5px;padding:10px 16px">Une porte s'ouvre le jour même, ou le lendemain au plus tard. Passé ce délai, elle reste fermée pour de bon : le Père Noël ne fait pas de rattrapage.</p>`;
+  (async () => { try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.photo($('#nl-photo'), { ...ncCtx(), name: me.name }); } catch { /* le bloc photo est facultatif */ } })();
   if (n.extras) (async () => { try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.mount($('#nl-extra'), ncCtx()); } catch { /* les blocs de cartes sont facultatifs */ } })();
   $('#sg-open')?.addEventListener('click', safe(async () => { if (!window.SnowGame) { await loadScript('/snowphys.js'); await loadScript('/snowgame.js'); } await window.SnowGame.open({ n: n.today, day: sim || undefined, api, toast, onClose: () => render() }); }));
   $('#el-open')?.addEventListener('click', safe(async () => { if (!window.ElfGame) { await loadScript('/elfsim.js'); await loadScript('/elfgame.js'); } await window.ElfGame.open({ n: n.today, day: sim || undefined, api, toast, onClose: () => render() }); }));

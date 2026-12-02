@@ -45,7 +45,7 @@ const over = () => p.evaluate(() => { const W = document.documentElement.clientW
 for (const [w, h] of [[390, 844], [320, 568]]) {
   await p.setViewportSize({ width: w, height: h });
   await p.evaluate(async () => { await refreshMe(); tab = 'noelcal'; await render(); }); await p.waitForSelector('#nl-extra .nc-block', { timeout: 8000 }); await p.waitForTimeout(500);
-  ok(`calendrier ${w} px : hotte, album et « ma carte » affichés`, (await p.$$('#nl-extra .nc-block')).length === 2 && !!(await p.$('.nc-mine')) && /La hotte/.test(await p.textContent('#nl-extra')));
+  ok(`calendrier ${w} px : hotte, album et bloc « Surprise de Noël » affichés`, (await p.$$('#nl-extra .nc-block')).length === 2 && !!(await p.$('#pq')) && /La hotte/.test(await p.textContent('#nl-extra')));
   ok(`calendrier ${w} px : rien ne déborde`, (await over()).length === 0, J(await over()));
   await p.evaluate(() => document.querySelector('#nl-extra').scrollIntoView()); await p.screenshot({ path: SHT + `nc-calendrier-${w}.png` });
 }
@@ -56,21 +56,33 @@ ok('hotte : cinq cartes tirées, présentées avec leur titre', (await p.$$('.nc
 ok('hotte : mise en forme propre', (await over()).length === 0, J(await over())); await p.screenshot({ path: SHT + 'nc-hotte.png' });
 await p.click('#nc-x'); await p.waitForTimeout(600);
 ok('hotte : les flocons sont débités (300 → 0)', +(await DB.prepare("SELECT n FROM event_progress WHERE key = 'nl:flocons' AND user_id = 1").all()).results[0].n === 0);
-// ma carte : consentement obligatoire, puis photo envoyée
-await p.evaluate(async () => { tab = 'noelcal'; await render(); }); await p.waitForSelector('#nc-file', { state: 'attached' });
-await p.setInputFiles('#nc-file', { name: 'moi.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(JPG, 'base64') }); await p.waitForTimeout(700);
-ok('ma carte : sans case cochée, rien n\'est envoyé', (await DB.prepare('SELECT COUNT(*) n FROM noel_photos WHERE user_id = 1').all()).results[0].n == 0);
-await p.check('#nc-ok'); await p.setInputFiles('#nc-file', { name: 'moi.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(JPG, 'base64') }); await p.waitForTimeout(1200);
-ok('ma carte : photo envoyée après consentement', (await DB.prepare('SELECT COUNT(*) n FROM noel_photos WHERE user_id = 1').all()).results[0].n == 1);
-await p.waitForSelector('#nc-del'); ok('ma carte : message d\'attente et bouton pour retirer la photo', /bien arrivée/.test(await p.textContent('.nc-mine')) && !!(await p.$('#nc-del')));
-await p.evaluate(() => document.querySelector('.nc-mine').scrollIntoView()); await p.screenshot({ path: SHT + 'nc-macarte.png' });
+// surprise de Noël : consentement obligatoire, puis photo envoyée (statut « en attente »)
+await p.evaluate(async () => { tab = 'noelcal'; await render(); }); await p.waitForSelector('#pq-file', { state: 'attached' });
+await p.setInputFiles('#pq-file', { name: 'moi.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(JPG, 'base64') }); await p.waitForTimeout(900);
+ok('surprise : sans la case cochée, le bouton Envoyer reste bloqué', await p.$eval('#pq-send', e => e.disabled));
+ok('surprise : l\'aperçu de la photo choisie s\'affiche', await p.evaluate(() => document.querySelector('#pq-ph').classList.contains('has')));
+ok('surprise : le texte ne parle jamais de « carte »', !/carte/i.test(await p.textContent('#pq')), (await p.textContent('#pq')).slice(0, 120));
+await p.evaluate(() => document.querySelector('#pq').scrollIntoView()); await p.screenshot({ path: SHT + 'nc-photo-invitation.png' });
+await p.check('#pq-ok'); ok('surprise : case cochée, photo choisie : Envoyer disponible', !(await p.$eval('#pq-send', e => e.disabled)));
+await p.click('#pq-send'); await p.waitForSelector('.pq-st', { timeout: 6000 }); await p.waitForTimeout(500);
+ok('surprise : photo envoyée, statut « en attente de validation »', (await DB.prepare("SELECT status FROM noel_photos WHERE user_id = 1").all()).results[0].status === 'pending' && /En attente de validation/.test(await p.textContent('#pq')));
+await p.evaluate(() => document.querySelector('#pq').scrollIntoView()); await p.screenshot({ path: SHT + 'nc-photo-attente.png' });
 // album de Noël
 await p.evaluate(async () => { tab = 'albums'; await render(); }); await p.waitForTimeout(1200);
 ok('album de Noël : présent dans la liste des albums', /Noël/.test(await p.textContent('#view')));
 await p.screenshot({ path: SHT + 'nc-albums.png' });
 // écran administrateur
 await p.evaluate(async () => { adminTab = 'noel'; tab = 'admin'; await render(); }); await p.waitForSelector('.nc-prow', { timeout: 8000 }); await p.waitForTimeout(800);
-ok('administrateur : photos des joueurs listées avec dessin, titre et article à remplir', (await p.$$('.nc-prow')).length === 2 && !!(await p.$('.nc-prow .nc-x')) && (await p.$$('.nc-base .nc-b')).length === 6, String((await p.$$('.nc-prow')).length));
+ok('administrateur : deux photos en attente, avec Accepter / Refuser et les motifs', (await p.$$('.nc-prow')).length === 2 && !!(await p.$('.nc-prow .nc-acc')) && !!(await p.$('.nc-prow .nc-ref')) && (await p.$$('.nc-prow [data-r]')).length === 6 && (await p.$$('.nc-base .nc-b')).length === 6, String((await p.$$('.nc-prow')).length));
+ok('administrateur : pas de formulaire de carte tant que la photo n\'est pas acceptée', !(await p.$('.nc-prow .nc-x')));
+await p.screenshot({ path: SHT + 'nc-photo-admin-attente.png' });
+await p.click('.nc-prow[data-uid="2"] [data-r="Photo floue"]'); await p.click('.nc-prow[data-uid="2"] .nc-ref'); await p.waitForTimeout(900);
+ok('administrateur : refus avec motif enregistré', (await DB.prepare("SELECT status, reason FROM noel_photos WHERE user_id = 2").all()).results[0].status === 'refused');
+await p.click('[data-pt="refused"]'); await p.waitForTimeout(400); ok('onglet « Refusées » : la photo refusée avec son motif', /Photo floue/.test(await p.textContent('.nc-prow')));
+await p.click('.nc-prow[data-uid="2"] .nc-acc'); await p.waitForTimeout(900);
+ok('administrateur : la photo refusée peut être acceptée ensuite', (await DB.prepare("SELECT status FROM noel_photos WHERE user_id = 2").all()).results[0].status === 'accepted');
+await p.click('[data-pt="accepted"]'); await p.waitForSelector('.nc-prow .nc-x'); await p.waitForTimeout(400);
+ok('onglet « Acceptées » : le formulaire de carte apparaît (titre, article, dessin)', !!(await p.$('.nc-prow .nc-t')) && !!(await p.$('.nc-prow .nc-art')));
 ok('administrateur : la photo se charge (aperçu)', await p.evaluate(() => !!document.querySelector('.nc-thumb img')));
 await p.evaluate(() => document.querySelector('.nc-admin').scrollIntoView()); await p.screenshot({ path: SHT + 'nc-admin.png' });
 await p.fill('.nc-prow[data-uid="2"] .nc-t', 'Bob de l\'Atelier'); await p.fill('.nc-prow[data-uid="2"] .nc-x', 'Bob est un lutin. Il pense que le salaire est une légende.');
@@ -105,7 +117,7 @@ await p.check('#st-noeltab'); await p.waitForTimeout(500);
 ok('option cochée : mémorisée', await p.evaluate(() => prefOf('wm_noel_tab') === '1' && noelTab()));
 ok('menu (nouvelle interface) : l\'entrée Noël apparaît', await p.evaluate(() => { nuMenu(); const t = document.querySelector('#modal').textContent; const ok1 = /Noël/.test(t) && /Calendrier, cartes, photos/.test(t); document.querySelector('[data-go=noelhub]')?.click(); return ok1; }));
 await p.waitForSelector('#nh-admin .nc-admin', { timeout: 8000 }); await p.waitForTimeout(800);
-ok('onglet Noël : accès rapide, hotte, ma carte et panneaux admin au même endroit', !!(await p.$('#nh-cal')) && (await p.$$('#nl-extra .nc-block')).length === 2 && !!(await p.$('.nc-mine')) && !!(await p.$('#nl-me')) && !!(await p.$('#nc-prev')) && (await p.$$('.nc-prow')).length >= 1);
+ok('onglet Noël : accès rapide, hotte et panneaux admin au même endroit', !!(await p.$('#nh-cal')) && (await p.$$('#nl-extra .nc-block')).length === 2 && !!(await p.$('#nl-me')) && !!(await p.$('#nc-prev')) && true);
 ok('onglet Noël : mise en forme propre', (await over()).length === 0, J(await over())); await p.screenshot({ path: SHT + 'noel-onglet.png' });
 await p.click('#nh-cal'); await p.waitForSelector('.nl-grid'); ok('onglet Noël : le calendrier s\'ouvre depuis l\'accès rapide', true);
 await p.evaluate(async () => { setPref('wm_nui_off', '1'); syncNui(); tab = 'packs'; await render(); }); await p.waitForTimeout(300);

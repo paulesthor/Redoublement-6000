@@ -22,17 +22,13 @@
   async function mount(el, ctx) {
     if (!el) return;
     const { api, toast, safe } = ctx;
-    let h, p;
-    try { [h, p] = await Promise.all([api('/noel/hotte'), api('/noel/photo')]); } catch { el.innerHTML = ''; return; }
+    let h;
+    try { h = await api('/noel/hotte'); } catch { el.innerHTML = ''; return; }
     el.innerHTML = `
       <div class="nl-game nc-block"><div><b>La hotte</b><span>${h.cost} flocons le tirage : une carte de Noël au hasard parmi ${h.pool}. Tu en as ${h.owned} différente${h.owned > 1 ? 's' : ''}.</span></div><span class="nc-btns"><button class="ic-go" data-n="1" ${h.flocons >= h.cost ? '' : 'disabled'}>Tirer</button><button class="ic-go" data-n="5" ${h.flocons >= h.cost * 5 ? '' : 'disabled'}>× 5</button></span></div>
       <p class="mut nc-fl">${ctx.fmt ? ctx.fmt(h.flocons) : h.flocons} flocon${h.flocons > 1 ? 's' : ''} disponible${h.flocons > 1 ? 's' : ''}${h.flocons >= h.cost * 5 ? '' : ''}</p>
       <div class="nl-game nc-block"><div><b>Album de Noël</b><span>Le renne, le sapin, la sainte famille et Noah. Complète-le pour la récompense.</span></div><button class="ic-go" id="nc-alb">Voir</button></div>
-      <div class="panel nc-mine"><h3>Ma carte de Noël</h3>
-        ${p.card ? `<p class="mut">Ta carte existe : elle peut sortir de la hotte pour tout le monde.</p><div class="nc-one">${tile(p.card)}</div>` : p.sent ? '<p class="mut">Ta photo est bien arrivée. L\'administrateur en fait un article complet, comme sur Wikipédia. Il te prévient quand la carte est prête.</p>' : '<p class="mut">Envoie une photo si tu veux ta propre carte : un article complet avec ton portrait dessiné. Rien n\'est publié sans ta photo, et personne d\'autre que l\'administrateur ne la voit.</p>'}
-        ${p.card ? '' : `<label class="nc-consent"><input type="checkbox" id="nc-ok"> <span>J'accepte que ma photo serve à créer ma carte, et qu'elle soit transformée en dessin visible des autres joueurs. Je peux la retirer à tout moment.</span></label>
-        <div class="row"><label class="plain nc-file">${p.sent ? 'Remplacer ma photo' : 'Choisir une photo'}<input type="file" accept="image/*" id="nc-file" hidden></label>${p.sent ? '<button class="plain" id="nc-del" style="flex:1">Retirer ma photo</button>' : ''}</div>`}
-      </div>`;
+`;
     el.querySelector('#nc-alb').onclick = () => ctx.go('albums');
     el.querySelectorAll('[data-n]').forEach(draw => draw.onclick = safe(async () => {
       const n = +draw.dataset.n;
@@ -41,14 +37,41 @@
       m.innerHTML = `<div class="recapsheet nl-reveal" role="dialog" aria-label="Hotte"><small class="nl-kick">LA HOTTE · LIVRAISON</small><div class="nc-grid">${r.cards.map(c => tile(c)).join('')}</div><p class="mut" style="text-align:center">Il te reste ${r.flocons} flocon${r.flocons > 1 ? 's' : ''}.</p><button class="ic-go" id="nc-x" style="width:100%">Merci, patron</button></div>`;
       m.querySelector('#nc-x').onclick = () => { m.hidden = true; m.innerHTML = ''; ctx.render(); };
     }));
-    const file = el.querySelector('#nc-file');
-    if (file) file.onchange = safe(async e => {
-      const f = e.target.files[0]; if (!f) return;
-      if (!el.querySelector('#nc-ok').checked) { e.target.value = ''; return toast('Coche d\'abord la case d\'accord'); }
-      const data = await jpegFrom(f, 800); await api('/noel/photo', { data, consent: true }); toast('Photo envoyée', 'ok'); ctx.render();
-    });
-    const del = el.querySelector('#nc-del');
-    if (del) del.onclick = safe(async () => { if (!(await ctx.ask('Retirer ta photo ?', [], { text: 'Elle est effacée du serveur.', ok: 'Retirer' }))) return; await api('/noel/photo/delete', {}); toast('Photo retirée', 'ok'); ctx.render(); });
+  }
+
+
+  /** Bloc « Surprise de Noël » : envoi facultatif d'une photo, validée par l'administrateur. Le but (les cartes) n'est jamais annoncé aux joueurs. */
+  async function photo(el, ctx) {
+    if (!el) return;
+    const { api, toast, safe } = ctx;
+    let p; try { p = await api('/noel/photo'); } catch { el.innerHTML = ''; return; }
+    if (!p.sent && !p.open) { el.innerHTML = ''; return; }                               // date limite passée et rien envoyé : le bloc disparaît
+    const until = new Date(p.until).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Paris' });
+    const initial = esc((ctx.name || '?').slice(0, 1).toUpperCase());
+    const head = '<h3>Surprise de Noël</h3>';
+    if (p.sent) {
+      const st = { pending: ['w', 'En attente de validation', 'Ta photo est bien arrivée. Le Père Noël l\'examine d\'un air grave. La surprise reste une surprise, et toi aussi.'],
+        accepted: ['ok', 'Photo acceptée', 'Tu es officiellement utile, une fois dans l\'année. Tu sauras pourquoi plus tard, comme tout le monde.'],
+        refused: ['no', 'Photo refusée', `Raison : ${esc(p.reason || 'photo non retenue')}. Le Père Noël a pourtant de bons yeux. ${p.open ? 'Envoies-en une autre, ou laisse tomber : il ne t\'en voudra pas, ou si peu.' : 'Il est trop tard pour en envoyer une autre.'}`] }[p.status] || ['w', 'En attente de validation', ''];
+      el.innerHTML = `<div class="pq pq-state" id="pq">${head}<div class="pq-pv"><div class="pq-ph"><span>${initial}</span></div><div><span class="pq-st ${st[0]}">${st[1]}</span><p class="pq-tip" style="margin:8px 0 0">${st[2]}</p></div></div>
+        <div class="pq-two">${p.open && p.status !== 'accepted' ? `<label class="pq-btn ${p.status === 'refused' ? 'main' : ''}">${p.status === 'refused' ? 'Envoyer une autre photo' : 'Remplacer ma photo'}<input type="file" accept="image/*" id="pq-file" hidden></label>` : ''}<button class="pq-btn" id="pq-del">${p.status === 'refused' ? 'Laisser tomber' : 'Retirer ma photo'}</button></div>
+        ${p.open && p.status !== 'accepted' ? `<p class="pq-m" style="margin:10px 0 0">Les mêmes conditions s'appliquent à la nouvelle photo.</p>` : ''}</div>`;
+      el.querySelector('#pq-del').onclick = safe(async () => { if (!(await ctx.ask('Retirer ta photo ?', [], { text: 'Elle est effacée du serveur, sans préavis ni remords.', ok: 'Retirer' }))) return; await api('/noel/photo/delete', {}); toast('Photo retirée', 'ok'); photo(el, ctx); });
+      const f = el.querySelector('#pq-file'); if (f) f.onchange = safe(async e => { const file = e.target.files[0]; if (!file) return; if (!(await ctx.ask('Envoyer cette photo ?', [], { text: 'J\'accepte que le Père Noël garde ma photo au chaud et la retouche sans scrupules. Seul le résultat, jamais ma photo d\'origine, pourra être montré aux autres joueurs, si l\'administrateur le valide.', ok: 'J\'accepte et j\'envoie' }))) { e.target.value = ''; return; } await api('/noel/photo', { data: await jpegFrom(file, 800), consent: true }); toast('Photo envoyée', 'ok'); photo(el, ctx); });
+      return;
+    }
+    el.innerHTML = `<div class="pq" id="pq">${head}
+      <p>Le Père Noël prépare quelque chose et il lui manque une tête. La tienne ferait l'affaire, faute de mieux. Si tu veux participer, envoie-lui une photo de toi.</p>
+      <p class="pq-m">C'est facultatif. Ceux qui n'envoient rien ne seront pas fichés. Pas plus que d'habitude.</p>
+      <div class="pq-pv"><div class="pq-ph" id="pq-ph"><span>${initial}</span></div><div class="pq-tip">Visage de face, bien éclairé, sans lunettes de soleil. Les photos de dos n'ont trompé personne, jamais.</div></div>
+      <label class="pq-chk"><input type="checkbox" id="pq-ok"><span>J'accepte que le Père Noël garde ma photo au chaud et la retouche sans scrupules. Seul le résultat, jamais ma photo d'origine, pourra être montré aux autres joueurs, si l'administrateur le valide. Je peux la retirer à tout moment.</span></label>
+      <div class="pq-two"><label class="pq-btn">Choisir une photo<input type="file" accept="image/*" id="pq-file" hidden></label><button class="pq-btn main" id="pq-send" disabled>Envoyer</button></div>
+      <p class="pq-m" style="margin:10px 0 0">Les autres joueurs ne verront jamais ta photo d'origine. Seul l'administrateur la voit, et il a l'air fiable.</p>
+      <p class="pq-m" style="margin:6px 0 0">Date limite : <b>${esc(until)}, à minuit</b>. Après, le Père Noël ferme boutique et ne rouvre pas.</p></div>`;
+    let data = null; const send = el.querySelector('#pq-send'), ok = el.querySelector('#pq-ok'), upd = () => { send.disabled = !(data && ok.checked); };
+    ok.onchange = upd;
+    el.querySelector('#pq-file').onchange = safe(async e => { const file = e.target.files[0]; if (!file) return; data = await jpegFrom(file, 800); const ph = el.querySelector('#pq-ph'); ph.style.backgroundImage = `url(data:image/jpeg;base64,${data})`; ph.classList.add('has'); upd(); });
+    send.onclick = safe(async () => { send.disabled = true; await api('/noel/photo', { data, consent: true }); toast('Photo envoyée', 'ok'); photo(el, ctx); });
   }
 
   /** Animation du 25 décembre : le Petit Jésus descend du ciel, tout le monde reçoit sa carte. preview = true : pas de cadeau, seulement l'animation (administrateur). */
@@ -77,15 +100,22 @@
   }
 
   /** Écran de l'administrateur : images de l'album, photos des joueurs et création de leurs cartes. */
+  let photoTab = 'pending';
   async function admin(box, ctx) {
     const { api, toast, safe } = ctx;
     const d = await api('/noel/photos-admin');
-    const rows = d.photos.map(p => `<div class="nc-prow" data-uid="${p.uid}">
-      <div class="nc-phead"><b>${esc(p.name)}</b><small>${new Date(p.ts).toLocaleString('fr-FR')}${p.card ? ' · carte créée' : ' · en attente'}</small></div>
-      <div class="nc-pbody"><div class="nc-thumb" data-photo="${p.uid}">Photo…</div>
-        <div class="nc-pform"><input type="text" class="nc-t" placeholder="Titre de l'article" maxlength="80" value="${esc(p.card?.title || '')}"><textarea class="nc-x" rows="5" placeholder="Article complet (collé depuis l'IA)">${esc(p.card?.extract || '')}</textarea>
-        <div class="row"><label class="plain nc-file" style="flex:1">${p.card?.image ? 'Remplacer le dessin' : 'Dessin final (JPEG)'}<input type="file" accept="image/*" class="nc-art" hidden></label><button class="nc-save" style="flex:1">${p.card ? 'Mettre à jour' : 'Créer la carte'}</button></div>
-        ${p.card ? '<button class="plain nc-rm" style="width:100%;margin-top:8px">Supprimer la carte</button>' : ''}</div></div></div>`).join('');
+    const cnt = { pending: 0, accepted: 0, refused: 0 }; d.photos.forEach(p => { cnt[p.status] = (cnt[p.status] || 0) + 1; });
+    const when = t => new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const shown = d.photos.filter(p => p.status === photoTab);
+    const stLabel = { pending: 'En attente', accepted: 'Acceptée', refused: 'Refusée' };
+    const rows = shown.map(p => `<div class="nc-prow" data-uid="${p.uid}">
+      <div class="nc-phead"><b>${esc(p.name)}</b><small>${when(p.ts)}</small></div>
+      <div class="nc-pbody"><div class="nc-thumb" data-photo="${p.uid}">Photo…</div><div class="nc-pform"><span class="pq-st ${{ pending: 'w', accepted: 'ok', refused: 'no' }[p.status]}">${stLabel[p.status]}${p.status === 'refused' && p.reason ? ' · ' + esc(p.reason) : ''}</span>
+        ${p.status === 'accepted' ? `<input type="text" class="nc-t" placeholder="Titre de l'article" maxlength="80" value="${esc(p.card?.title || '')}"><textarea class="nc-x" rows="5" placeholder="Article complet (collé depuis l'IA)">${esc(p.card?.extract || '')}</textarea>
+          <div class="row"><label class="plain nc-file" style="flex:1">${p.card?.image ? 'Remplacer le dessin' : 'Dessin final (JPEG)'}<input type="file" accept="image/*" class="nc-art" hidden></label><button class="nc-save" style="flex:1">${p.card ? 'Mettre à jour' : 'Créer la carte'}</button></div>
+          ${p.card ? '<button class="plain nc-rm" style="width:100%;margin-top:8px">Supprimer la carte</button>' : ''}<button class="plain nc-back" style="width:100%;margin-top:8px">Remettre en attente</button>`
+        : `<div class="pq-rs">${d.reasons.map(r => `<span data-r="${esc(r)}">${esc(r)}</span>`).join('')}</div><div class="row"><button class="nc-acc" style="flex:1">Accepter</button><button class="plain nc-ref" style="flex:1">Refuser</button></div>`}
+      </div></div></div>`).join('');
     box.innerHTML = `<div class="panel nc-admin"><h3 style="margin:0 0 6px">Noël : cartes</h3>
       <p class="mut" style="margin:0 0 10px;font-size:12.5px">Tout reste invisible pour les joueurs tant que l'événement est réservé à ton compte.</p>
       <div class="row"><button class="plain" id="nc-prev" style="flex:1">Voir l'animation du 25</button><button class="plain" id="nc-give" style="flex:1">Recevoir la carte du 25</button></div>
@@ -93,7 +123,10 @@
       <h4 class="nc-h">Album de Noël : dessins des cartes</h4>
       <div class="nc-base">${d.base.map(b => `<label class="nc-b ${b.art ? 'ok' : ''}"><span>${esc(b.title)}</span><small>${b.art ? 'dessin en place' : 'sans dessin'}</small><input type="file" accept="image/*" data-art="${b.id}" hidden></label>`).join('')}</div>
       <h4 class="nc-h">Photos des joueurs (${d.photos.length})</h4>
-      ${rows || '<p class="mut">Aucune photo pour l\'instant.</p>'}
+      <p class="mut" style="margin:0 0 8px;font-size:12.5px">Visibles par toi seul. Date limite d'envoi : ${new Date(d.until).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Paris' })}, minuit. Envoi : <b>${d.open ? 'ouvert' : 'fermé'}</b>.</p>
+      <button class="plain" id="nc-popen" style="width:100%;margin-bottom:10px">${d.open ? 'Fermer l\'envoi de photos' : 'Rouvrir l\'envoi de photos'}</button>
+      <div class="pq-tabs">${['pending', 'accepted', 'refused'].map(k => `<button data-pt="${k}" class="${k === photoTab ? 'on' : ''}">${{ pending: 'En attente', accepted: 'Acceptées', refused: 'Refusées' }[k]} (${cnt[k] || 0})</button>`).join('')}</div>
+      ${rows || '<p class="mut">Aucune photo dans cet onglet.</p>'}
       ${d.orphans.length ? `<p class="mut" style="font-size:12.5px">Cartes sans photo : ${d.orphans.map(o => esc(o.title)).join(', ')}.</p>` : ''}</div>`;
     box.querySelector('#nc-prev').onclick = () => gift(ctx, { preview: true });
     box.querySelector('#nc-give').onclick = safe(async () => { try { await gift(ctx, { day: 25 }); } finally { ctx.render?.(); } });
@@ -102,12 +135,19 @@
     box.querySelectorAll('[data-photo]').forEach(async th => {
       try { const r = await fetch('/api/noel/photo-img/' + th.dataset.photo, { headers: { Authorization: 'Bearer ' + ctx.token() } }); if (!r.ok) throw 0; const u = URL.createObjectURL(await r.blob()); th.innerHTML = `<a href="${u}" download="photo-${th.dataset.photo}.jpg"><img src="${u}" alt="Photo envoyée"></a>`; } catch { th.textContent = 'Photo introuvable'; }
     });
+    box.querySelector('#nc-popen').onclick = safe(async () => { await api('/noel/photos-open', { open: !d.open }); toast(d.open ? 'Envoi de photos fermé' : 'Envoi de photos rouvert', 'ok'); admin(box, ctx); });
+    box.querySelectorAll('[data-pt]').forEach(b => b.onclick = () => { photoTab = b.dataset.pt; admin(box, ctx); });
     box.querySelectorAll('.nc-prow').forEach(row => {
-      const uid = +row.dataset.uid; let art;
+      const uid = +row.dataset.uid; let art, reason = '';
+      row.querySelectorAll('[data-r]').forEach(c => c.onclick = () => { reason = reason === c.dataset.r ? '' : c.dataset.r; row.querySelectorAll('[data-r]').forEach(x => x.classList.toggle('on', x.dataset.r === reason)); const rf = row.querySelector('.nc-ref'); if (rf) rf.textContent = reason ? 'Refuser · ' + reason.toLowerCase() : 'Refuser'; });
+      const acc = row.querySelector('.nc-acc'); if (acc) acc.onclick = safe(async () => { await api('/noel/photo-review', { uid, decision: 'accept' }); toast('Photo acceptée', 'ok'); admin(box, ctx); });
+      const ref = row.querySelector('.nc-ref'); if (ref) ref.onclick = safe(async () => { await api('/noel/photo-review', { uid, decision: 'refuse', reason }); toast('Photo refusée', 'ok'); admin(box, ctx); });
+      const back = row.querySelector('.nc-back'); if (back) back.onclick = safe(async () => { await api('/noel/photo-review', { uid, decision: 'pending' }); admin(box, ctx); });
+      if (!row.querySelector('.nc-art')) return;
       row.querySelector('.nc-art').onchange = safe(async e => { const f = e.target.files[0]; if (!f) return; art = await jpegFrom(f, 640); toast('Dessin prêt : clique sur Créer / Mettre à jour', 'ok'); });
       row.querySelector('.nc-save').onclick = safe(async () => { await api('/noel/pcard', { uid, title: row.querySelector('.nc-t').value, extract: row.querySelector('.nc-x').value, ...(art ? { data: art } : {}) }); toast('Carte enregistrée', 'ok'); admin(box, ctx); });
       const rm = row.querySelector('.nc-rm'); if (rm) rm.onclick = safe(async () => { if (!(await ctx.ask('Supprimer cette carte ?', [], { text: 'Elle disparaît des collections.', ok: 'Supprimer' }))) return; await api('/noel/pcard', { uid, remove: true }); toast('Carte supprimée', 'ok'); admin(box, ctx); });
     });
   }
-  window.NoelCards = { mount, gift, admin, jpegFrom };
+  window.NoelCards = { mount, photo, gift, admin, jpegFrom };
 })();

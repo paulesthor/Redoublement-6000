@@ -62,6 +62,7 @@ await call(A, 'POST', '/api/noel/set', { on: true, scope: 'all' });
 Date.now = real; await call(A, 'POST', '/api/noel/set', { on: true, scope: 'admin' });
 
 console.log('— photos et cartes de joueurs');
+const realNowP = Date.now; Date.now = () => Date.parse('2026-12-05T10:00:00+01:00');   // avant la date limite d'envoi (9 décembre)
 await call(A, 'POST', '/api/noel/set', { on: true, scope: 'all' });
 [s, r] = await call(B, 'POST', '/api/noel/photo', { data: JPG }); ok('photo : refusée sans consentement', s === 400, J(r));
 [s, r] = await call(B, 'POST', '/api/noel/photo', { data: 'abc!', consent: true }); ok('photo : refusée si ce n\'est pas une image', s === 400);
@@ -69,12 +70,24 @@ await call(A, 'POST', '/api/noel/set', { on: true, scope: 'all' });
 [s, r] = await call(B, 'POST', '/api/noel/photo', { data: 'A'.repeat(340000), consent: true }); ok('photo : trop lourde refusée', s === 400);
 [s, r] = await call(B, 'POST', '/api/noel/photo', { data: JPG, consent: true }); ok('photo : envoyée avec consentement', s === 200 && r.ok);
 [s, r] = await call(B, 'GET', '/api/noel/photo'); ok('photo : le joueur voit qu\'elle est envoyée, sans carte pour l\'instant', r.sent === true && r.card === null, J(r));
+[s, r] = await call(B, 'GET', '/api/noel/photo'); ok('photo envoyée : statut « en attente »', r.sent === true && r.status === 'pending' && r.reason === null, J(r));
 [s, r] = await call(B, 'GET', '/api/noel/photos-admin'); ok('liste des photos : réservée à l\'administrateur', s === 403);
 [s, r] = await call(B, 'GET', '/api/noel/photo-img/' + bob); ok('photo d\'un joueur : jamais visible par un joueur', s === 403);
 [s, r] = await call(A, 'GET', '/api/noel/photos-admin'); ok('administrateur : voit la photo envoyée par Bob', s === 200 && r.photos.length === 1 && r.photos[0].name === 'Bob' && r.photos[0].card === null && r.base.length === 6, J(r));
 [s] = await call(A, 'GET', '/api/noel/photo-img/' + bob); ok('administrateur : peut récupérer la photo pour l\'IA', s === 200);
 [s, r] = await call(B, 'POST', '/api/noel/pcard', { uid: bob, title: 'Bob', extract: 'x' }); ok('création de carte : réservée à l\'administrateur', s === 403);
 [s, r] = await call(A, 'POST', '/api/noel/pcard', { uid: bob, title: 'B', extract: 'x' }); ok('création de carte : titre trop court refusé', s === 400);
+[s, r] = await call(A, 'POST', '/api/noel/pcard', { uid: bob, title: 'Bob de l\'Atelier', extract: 'x' }); ok('création de carte : refusée tant que la photo n\'est pas acceptée', s === 400 && /Valide d'abord/.test(r.error), J([s, r]));
+[s, r] = await call(B, 'POST', '/api/noel/photo-review', { uid: bob, decision: 'accept' }); ok('validation d\'une photo : réservée à l\'administrateur', s === 403);
+[s, r] = await call(A, 'POST', '/api/noel/photo-review', { uid: 9999, decision: 'accept' }); ok('validation : photo inconnue refusée', s === 404);
+[s, r] = await call(A, 'POST', '/api/noel/photo-review', { uid: bob, decision: 'peut-etre' }); ok('validation : décision inconnue refusée', s === 400);
+[s, r] = await call(A, 'POST', '/api/noel/photo-review', { uid: bob, decision: 'refuse', reason: 'Photo floue' }); ok('l\'administrateur refuse la photo avec un motif', s === 200 && r.status === 'refused' && r.reason === 'Photo floue', J(r));
+[s, r] = await call(B, 'GET', '/api/noel/photo'); ok('le joueur voit « refusée » et le motif', r.status === 'refused' && r.reason === 'Photo floue', J(r));
+[s, r] = await call(A, 'POST', '/api/noel/pcard', { uid: bob, title: 'Bob de l\'Atelier', extract: 'x' }); ok('photo refusée : pas de carte', s === 400);
+[s, r] = await call(B, 'POST', '/api/noel/photo', { data: JPG, consent: true }); [s, r] = await call(B, 'GET', '/api/noel/photo'); ok('une nouvelle photo repasse « en attente » et efface le motif', r.status === 'pending' && r.reason === null, J(r));
+[s, r] = await call(A, 'GET', '/api/noel/photos-admin'); ok('liste administrateur : statuts, motifs possibles et date limite', r.photos[0].status === 'pending' && r.reasons.length === 3 && r.open === true && r.until === Date.parse('2026-12-09T23:59:59+01:00'), J(r.reasons));
+[s, r] = await call(A, 'POST', '/api/noel/photo-review', { uid: bob, decision: 'accept' }); ok('l\'administrateur accepte la photo', s === 200 && r.status === 'accepted');
+[s, r] = await call(B, 'GET', '/api/noel/photo'); ok('le joueur voit « acceptée », sans savoir pourquoi', r.status === 'accepted' && r.card === null, J(r));
 const ART = 'Bob de l\'Atelier est un lutin de seconde classe. Il a longtemps cru que le salaire était une légende. Aucune source ne contredit cette thèse.';
 [s, r] = await call(A, 'POST', '/api/noel/pcard', { uid: bob, title: 'Bob de l\'Atelier', extract: ART, data: JPG }); ok('administrateur : crée la carte de Bob (article complet + image)', s === 200 && r.id === PCARD_BASE + bob, J(r));
 const card = (await q('SELECT title, extract, image, rarity, enriched FROM cards WHERE id = ?', PCARD_BASE + bob))[0];
@@ -97,4 +110,5 @@ ok('carte de l\'album : image servie par le jeu', /^\/api\/noel\/card\/90000001\
 [s, r] = await call(B, 'POST', '/api/noel/card-art', { id: NCARD.renne, data: JPG }); ok('image : réservée à l\'administrateur', s === 403);
 [s, r] = await call(A, 'POST', '/api/noel/card-art', { id: NCARD.renne, data: 'xx' }); ok('image : JPEG obligatoire', s === 400);
 [s, r] = await call(A, 'GET', '/api/albums'); ok('album de Noël : les images apparaissent', r.albums[0].cards.find(c => c.id === NCARD.renne).own === true && !!r.albums[0].cards.find(c => c.id === NCARD.renne).img);
+Date.now = realNowP;
 done();
