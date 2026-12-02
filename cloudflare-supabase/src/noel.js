@@ -76,7 +76,7 @@ export function installNoel(d) {
     const done = new Set(rows.map(r => +r.key.split(':')[2]));
     return {
       on: await isOn(env, user), scope: (await setting(env, 'noel_scope')) === 'all' ? 'all' : 'admin', start: NOEL.START, end: NOEL.END, today: day, simulated: user.is_admin && day !== doorToday(),
-      opened: done.size, total: NOEL.DOORS,
+      opened: done.size, total: NOEL.DOORS, launch, late: launch > 1 ? launch - 1 : 0, grace: launch > 1 && day >= launch && day <= launch + 1,
       doors: DOORS.map(o => ({ n: o.n, opened: done.has(o.n), openable: canOpen(o.n, day, launch) && !done.has(o.n), missed: !done.has(o.n) && o.n <= day && !canOpen(o.n, day, launch), ...(done.has(o.n) ? { coins: o.coins, packs: o.packs, text: o.text } : {}) })),
     };
   }

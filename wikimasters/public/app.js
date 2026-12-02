@@ -19,7 +19,7 @@ const store = {
     document.cookie = 'wm_token=; max-age=0; path=/';
   },
 };
-const BUILD = '11.16';   // numéro de build de l'interface (affiché en bas du profil)
+const BUILD = '11.17';   // numéro de build de l'interface (affiché en bas du profil)
 // journal discret (40 derniers évènements) : sert à comprendre un écran blanc ou un rechargement ; visible en touchant 5 fois la ligne « Build » du profil
 const LOADED = new Date();
 const hms = d => d.toLocaleTimeString('fr-FR');
@@ -3103,6 +3103,25 @@ function newsScreen(then) {
   $('#nw-go').onclick = close; m.onclick = e => { if (e.target === m) close(); };
   return true;
 }
+/** Annonce du calendrier de l'Avent (une seule fois par joueur) : ouverture, règle des portes, et rattrapage si le lancement a eu du retard. */
+function noelAnnounce(then) {
+  let seen = true; try { seen = localStorage.getItem('wm_news_noel') === '1'; } catch { /* stockage indisponible : on n'insiste pas */ }
+  if (seen || !me?.noel || me.maintenance || $('#modal').hidden === false) return then();
+  api('/noel').then(n => {
+    if (!n.on || n.today < 1 || $('#modal').hidden === false) return then();
+    const late = n.late || 0, m = $('#modal'); let art = 0; const A = t => `<p><b>Article ${++art}.</b> ${t}</p>`;
+    m.hidden = false;
+    m.innerHTML = `<div class="recapsheet nl-news" role="dialog" aria-label="Le calendrier de l'Avent"><small class="nl-kick">NOËL · COMMUNIQUÉ DU PÔLE NORD S.A.</small><h2>Le calendrier de l'Avent est ouvert${late ? ` (avec ${late} jour${late > 1 ? 's' : ''} de retard)` : ''}</h2>
+      <p>Chers collaborateurs, la direction a le plaisir de vous annoncer l'ouverture du calendrier de l'Avent${late ? `, <b>avec ${late} jour${late > 1 ? 's' : ''} de retard</b>. Le Père Noël a tenu à ce que ce retard soit assumé collectivement, c'est-à-dire par vous` : '. Le Père Noël vous remercie de votre dévouement. Il ne vous rembourse pas'}.</p>
+      ${A('Chaque jour, une porte s\'ouvre : des wikibidou, des paquets, parfois un peu des deux. Les cadeaux sont tirés au hasard, comme les augmentations.')}
+      ${A(`Une porte se récupère le jour même ou le lendemain. Passé ce délai, elle reste fermée pour de bon : le Père Noël ne fait pas de rattrapage${late ? ', sauf quand c\'est lui qui est en retard' : ''}.`)}
+      ${n.grace ? A(`Pour compenser notre retard, <b>les portes déjà passées restent ouvrables ${n.today === n.launch ? 'aujourd\'hui et demain' : 'aujourd\'hui seulement'}</b>. Cette mesure exceptionnelle est offerte par la maison, qui rappelle qu'elle ne coûte rien à la maison.`) : ''}
+      <p class="nl-sign">Joyeuses fêtes, et bon courage.</p>
+      <button class="ic-go" id="nl-news-ok" style="width:100%">Compris, patron</button></div>`;
+    const close = () => { try { localStorage.setItem('wm_news_noel', '1'); } catch { /* ignoré */ } m.hidden = true; m.innerHTML = ''; then(); };
+    $('#nl-news-ok').onclick = close; m.onclick = e => { if (e.target === m) close(); };
+  }).catch(() => then());
+}
 /** Communiqué : fin de la propriété privée (cartes d'album non uniques, heure collective). Une seule fois par joueur. */
 function collectifScreen(then) {
   let seen = true; try { seen = localStorage.getItem('wm_news_collectif') === '1'; } catch { /* stockage indisponible : on n'insiste pas */ }
@@ -3424,7 +3443,8 @@ async function start() {
   setTimeout(() => {                                                                  // à l'ouverture : nouveautés de la mise à jour, puis récompense du jour
     const daily0 = () => { if (me.daily && $('#modal').hidden && !game) dailyModal(); };
     // à partir du 25 décembre : la visite du Petit Jésus (une seule fois par joueur), avant la récompense du jour
-    const daily = () => { if (Date.now() < Date.parse('2026-12-25T00:00:00+01:00') || game) return daily0(); api('/noel/gift').then(async g => { if (g.available && !g.claimed && $('#modal').hidden) { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.gift(ncCtx()); } daily0(); }).catch(daily0); };
+    const gift = () => { if (Date.now() < Date.parse('2026-12-25T00:00:00+01:00') || game) return daily0(); api('/noel/gift').then(async g => { if (g.available && !g.claimed && $('#modal').hidden) { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.gift(ncCtx()); } daily0(); }).catch(daily0); };
+    const daily = () => game ? daily0() : noelAnnounce(gift);   // à l'ouverture : annonce du calendrier de Noël (une fois), puis le cadeau du 25, puis la récompense du jour
     const next = () => { if (!recapScreen(daily) && !resetScreen(daily) && !seasonReveal(daily) && !newsScreens(daily)) daily(); };
     if (!game && !sanctionScreen(next)) next();
   }, 900);
