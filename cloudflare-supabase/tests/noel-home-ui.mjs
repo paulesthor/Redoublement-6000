@@ -60,7 +60,7 @@ await DB.prepare("UPDATE noel_photos SET status = 'accepted' WHERE user_id = ?")
 await DB.prepare("UPDATE noel_photos SET status = 'refused', reason = 'Photo floue' WHERE user_id = ?").bind(bobId).run(); await home(); ok('accueil : photo refusée', /Photo refusée/.test(await p.textContent('.nu-noel')));
 await DB.prepare("DELETE FROM noel_photos WHERE user_id = ?").bind(bobId).run(); await home();
 await p.click('#noel-open'); await p.waitForSelector('.nl-grid', { timeout: 6000 }); ok('« Calendrier de l\'Avent » ouvre le calendrier', true);
-await home(); await p.click('#noel-photo'); await p.waitForSelector('#pq', { timeout: 6000 }); await p.waitForTimeout(500);
+await p.route('**/api/noel/photo', async r => { await new Promise(x => setTimeout(x, 700)); r.continue(); }); await home(); await p.click('#noel-photo'); await p.waitForTimeout(1500); ok('écran photo : réseau lent (squelette) sans erreur ni page vide', p.errs.length === 0 && !!(await p.$('#pq')), J(p.errs)); await p.unroute('**/api/noel/photo'); await home(); await p.click('#noel-photo'); await p.waitForSelector('#pq', { timeout: 6000 }); await p.waitForTimeout(500);
 ok('« Surprise de Noël » (accueil) ouvre directement l\'écran photo, pas le calendrier', await p.evaluate(() => tab === 'noelphoto' && !document.querySelector('.nl-grid') && /Surprise de Noël/.test(document.querySelector('#view h1').textContent) && !!document.querySelector('#pq')));
 await DB.prepare("INSERT INTO settings (key, value) VALUES ('noel_photos', 'off') ON CONFLICT (key) DO UPDATE SET value = 'off'").run(); await home();
 ok('envoi de photos fermé : seul le calendrier reste dans le bloc Noël', !!(await p.$('#noel-open')) && !(await p.$('#noel-photo')));

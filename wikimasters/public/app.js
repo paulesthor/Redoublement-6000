@@ -19,7 +19,7 @@ const store = {
     document.cookie = 'wm_token=; max-age=0; path=/';
   },
 };
-const BUILD = '11.28';   // numéro de build de l'interface (affiché en bas du profil)
+const BUILD = '11.29';   // numéro de build de l'interface (affiché en bas du profil)
 // journal discret (40 derniers évènements) : sert à comprendre un écran blanc ou un rechargement ; visible en touchant 5 fois la ligne « Build » du profil
 const LOADED = new Date();
 const hms = d => d.toLocaleTimeString('fr-FR');
@@ -2819,8 +2819,11 @@ views.noelphoto = async v => {
   if (!me.noel) { tab = 'packs'; return render(); }
   v.innerHTML = `${pageHead('Surprise de Noël', 'Le Père Noël cherche une tête. Facultatif, comme la dignité.')}<div id="nl-photo"></div><p class="mut" style="text-align:center;font-size:12.5px;padding:10px 16px"><button class="plain" id="np-cal">Retour au calendrier de l'Avent</button></p>`;
   $('#np-cal')?.addEventListener('click', () => { tab = 'noelcal'; render(); });
-  try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.photo($('#nl-photo'), { ...ncCtx(), name: me.name }); } catch { $('#nl-photo').innerHTML = '<p class="mut" style="padding:16px">Impossible de charger cet écran. Réessaie dans un instant.</p>'; }
-  if (!$('#nl-photo')?.children.length) $('#nl-photo').innerHTML = '<p class="mut" style="text-align:center;padding:24px 16px">L\'envoi des photos est terminé. Le Père Noël a fermé boutique, et il ne rouvre pas.</p>';
+  (async () => {
+    const box = v.querySelector('#nl-photo'); if (!box) return;
+    try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.photo(box, { ...ncCtx(), name: me.name }); } catch { box.innerHTML = '<p class="mut" style="padding:16px">Impossible de charger cet écran. Réessaie dans un instant.</p>'; }
+    if (box.isConnected && !box.children.length) box.innerHTML = '<p class="mut" style="text-align:center;padding:24px 16px">L\'envoi des photos est terminé. Le Père Noël a fermé boutique, et il ne rouvre pas.</p>';
+  })();   // sans await : le squelette de chargement n'écrase plus la page
 };
 views.commuend = async v => {
   await loadCommu(true); const c = commu;
