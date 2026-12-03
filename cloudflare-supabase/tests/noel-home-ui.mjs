@@ -61,7 +61,7 @@ await DB.prepare("UPDATE noel_photos SET status = 'refused', reason = 'Photo flo
 await DB.prepare("DELETE FROM noel_photos WHERE user_id = ?").bind(bobId).run(); await home();
 await p.click('#noel-open'); await p.waitForSelector('.nl-grid', { timeout: 6000 }); ok('« Calendrier de l\'Avent » ouvre le calendrier', true);
 await home(); await p.click('#noel-photo'); await p.waitForSelector('#pq', { timeout: 6000 }); await p.waitForTimeout(500);
-ok('« Surprise de Noël » ouvre le calendrier, directement sur le bloc photo', await p.evaluate(() => { const r = document.querySelector('#nl-photo').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; }));
+ok('« Surprise de Noël » (accueil) ouvre directement l\'écran photo, pas le calendrier', await p.evaluate(() => tab === 'noelphoto' && !document.querySelector('.nl-grid') && /Surprise de Noël/.test(document.querySelector('#view h1').textContent) && !!document.querySelector('#pq')));
 await DB.prepare("INSERT INTO settings (key, value) VALUES ('noel_photos', 'off') ON CONFLICT (key) DO UPDATE SET value = 'off'").run(); await home();
 ok('envoi de photos fermé : seul le calendrier reste dans le bloc Noël', !!(await p.$('#noel-open')) && !(await p.$('#noel-photo')));
 await DB.prepare("DELETE FROM settings WHERE key = 'noel_photos'").run();
@@ -79,7 +79,7 @@ ok('« Non merci, patron » ferme, mémorise et continue la suite', await p.eval
 await p.evaluate(() => noelPhotoAnnounce(() => { window.__f++; })); await p.waitForTimeout(200);
 ok('annonce photo : jamais deux fois', await p.evaluate(() => document.querySelector('#modal').hidden && window.__f === 2));
 await showPhoto(); await p.click('#nl-ph-go'); await p.waitForSelector('#pq', { timeout: 6000 }); await p.waitForTimeout(500);
-ok('« Participer » ouvre le calendrier sur le bloc photo', await p.evaluate(() => { const r = document.querySelector('#nl-photo').getBoundingClientRect(); return document.querySelector('#modal').hidden && r.top < innerHeight && r.bottom > 0; }));
+ok('« Participer » (annonce) ouvre directement l\'écran photo', await p.evaluate(() => tab === 'noelphoto' && !document.querySelector('.nl-grid') && /Surprise de Noël/.test(document.querySelector('#view h1').textContent) && !!document.querySelector('#pq')) && await p.$eval('#modal', m => m.hidden));
 await DB.prepare("INSERT INTO noel_photos (user_id, data, ts, status) VALUES (?, 'x', ?, 'pending') ON CONFLICT (user_id) DO UPDATE SET status = 'pending'").bind(bobId, Date.now()).run();
 await p.evaluate(async () => { await refreshMe(); }); await showPhoto();
 ok('déjà une photo envoyée : l\'annonce ne s\'affiche pas', await p.evaluate(() => document.querySelector('#modal').hidden && window.__f === 1));

@@ -19,7 +19,7 @@ const store = {
     document.cookie = 'wm_token=; max-age=0; path=/';
   },
 };
-const BUILD = '11.27';   // numéro de build de l'interface (affiché en bas du profil)
+const BUILD = '11.28';   // numéro de build de l'interface (affiché en bas du profil)
 // journal discret (40 derniers évènements) : sert à comprendre un écran blanc ou un rechargement ; visible en touchant 5 fois la ligne « Build » du profil
 const LOADED = new Date();
 const hms = d => d.toLocaleTimeString('fr-FR');
@@ -632,7 +632,7 @@ const views = {
     applyPackLock(v);
     if (nuiOn()) nuHomeAsync(v);
     $('#noel-open')?.addEventListener('click', () => { tab = 'noelcal'; render(); });
-    $('#noel-photo')?.addEventListener('click', () => { window.__nlGoPhoto = true; tab = 'noelcal'; render(); });
+    $('#noel-photo')?.addEventListener('click', () => { tab = 'noelphoto'; render(); });
     $('#commu-join')?.addEventListener('click', () => { tab = 'commustart'; render(); });
     $('#commu-enter')?.addEventListener('click', safe(async () => { setPref('wm_ussr_ui', '1'); setPref('wm_ussr', '1'); syncEventTheme(); await syncUssrUi(); tab = 'packs'; render(); }));
     $('#rates-btn').onclick = () => {
@@ -2286,7 +2286,7 @@ views.events = async v => {
   const noelBursts = noelCards && !d.bursts.length ? '' : bursts;
   v.innerHTML = `${pageHead('Événements', 'Des surprises à tout moment : reste attentif !')}<h3 class="sec">En ce moment</h3>${noelCards}${noelBursts}<h3 class="sec">Toujours en cours</h3>${wBar}${hBar}${gBar}${sBar}`;
   v.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { tab = b.dataset.go; markTab(); render(); });
-  $('#ev-noel-photo')?.addEventListener('click', () => { window.__nlGoPhoto = true; tab = 'noelcal'; markTab(); render(); });
+  $('#ev-noel-photo')?.addEventListener('click', () => { tab = 'noelphoto'; markTab(); render(); });
   const claim = (sel, path, body) => $(sel)?.addEventListener('click', safe(async () => { $(sel).disabled = true; const r = await api(path, body); toast(`+${r.reward.c ? r.reward.c + ' pièces' : ''}${r.reward.c && r.reward.p ? ' et ' : ''}${r.reward.p ? r.reward.p + ' paquet' + (r.reward.p > 1 ? 's' : '') : ''} !`); await refreshMe(); render(); }));
   claim('#ev-w', '/events/weekly/claim', {}); claim('#ev-g', '/events/goal/claim', { id: g?.id }); if ($('#ev-s')) claim('#ev-s', '/events/season/claim', { idx: +$('#ev-s').dataset.idx });
 };
@@ -2725,7 +2725,7 @@ views.commustart = async v => {
 // ---------- fin de l'événement : bilan, gagnant et choix des souvenirs ----------
 
 // ---------- Noël : calendrier de l'avent ----------
-const noelBanner = () => me?.noel ? '<button class="commu-banner noel-banner" id="noel-open"><b>Calendrier de l\'Avent</b><span>Le Père Noël a une porte pour toi. Il en a aussi pour le reste de l\'équipe.</span></button>' : '';
+const noelBanner = () => me?.noel ? '<button class="commu-banner noel-banner" id="noel-open"><b>Calendrier de l\'Avent</b><span>Le Père Noël a une porte pour toi. Il en a aussi pour le reste de l\'équipe.</span></button>' + (me.noelp ? '<button class="commu-banner noel-banner" id="noel-photo"><b>Surprise de Noël</b><span>' + (me.noelp.status ? NOEL_PHOTO_SUB[me.noelp.status] : 'Le Père Noël cherche une tête. Facultatif, comme la dignité.') + '</span></button>' : '') : '';
 const noelSub = () => me?.noelx ? 'Portes, Tir au patron et Atelier des lutins' : 'Une porte par jour jusqu\'au 24 décembre';
 const NOEL_MONTH = 'déc.';
 /** Panneaux d'administration de Noël (état, aperçu, Atelier des lutins, cartes, photos) : écran Administration et onglet Noël. */
@@ -2782,7 +2782,7 @@ views.noelhub = async v => {
   $('#nh-cal').onclick = () => { tab = 'noelcal'; render(); };
   $('#nh-alb').onclick = () => { tab = 'albums'; render(); };
   (async () => { try { if (!window.NoelCards) await loadScript('/noelcards.js'); if (n.on) await window.NoelCards.mount($('#nl-extra'), ncCtx()); } catch { /* facultatif */ } })();
-  try { await noelAdminPanels($('#nh-admin'), () => render()); } catch (e) { $('#nh-admin').innerHTML = '<p class="mut">Panneaux indisponibles : ' + esc(e.message) + '</p>'; }
+  noelAdminPanels($('#nh-admin'), () => render()).catch(e => { const b = $('#nh-admin'); if (b) b.innerHTML = '<p class="mut">Panneaux indisponibles : ' + esc(e.message) + '</p>'; });   // sans await : le squelette de chargement n'écrase plus la page
 };
 /** Outils de l'appli confiés à noelcards.js (hotte, photos, animation du 25, écran administrateur). */
 const ncCtx = () => ({ api, toast, safe, ask, fmt, token: () => token, render, refreshMe, go: t => { tab = t; render(); } });
@@ -2800,7 +2800,7 @@ views.noelcal = async v => {
     <div id="nl-photo"></div>
     <div id="nl-extra"></div>
     <p class="mut" style="text-align:center;font-size:12.5px;padding:10px 16px">Une porte s'ouvre le jour même, ou le lendemain au plus tard. Passé ce délai, elle reste fermée pour de bon : le Père Noël ne fait pas de rattrapage.</p>`;
-  (async () => { try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.photo($('#nl-photo'), { ...ncCtx(), name: me.name }); if (window.__nlGoPhoto) { window.__nlGoPhoto = false; $('#nl-photo')?.scrollIntoView({ block: 'start' }); } } catch { /* le bloc photo est facultatif */ } })();
+  (async () => { try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.photo($('#nl-photo'), { ...ncCtx(), name: me.name }); } catch { /* le bloc photo est facultatif */ } })();
   if (n.extras) (async () => { try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.mount($('#nl-extra'), ncCtx()); } catch { /* les blocs de cartes sont facultatifs */ } })();
   $('#sg-open')?.addEventListener('click', safe(async () => { if (!window.SnowGame) { await loadScript('/snowphys.js'); await loadScript('/snowgame.js'); } await window.SnowGame.open({ n: n.today, day: sim || undefined, api, toast, onClose: () => render() }); }));
   $('#el-open')?.addEventListener('click', safe(async () => { if (!window.ElfGame) { await loadScript('/elfsim.js'); await loadScript('/elfgame.js'); } await window.ElfGame.open({ n: n.today, day: sim || undefined, api, toast, onClose: () => render() }); }));
@@ -2814,6 +2814,13 @@ views.noelcal = async v => {
   };
   v.querySelectorAll('.nl-door:not(.lock):not(.open)').forEach(b => b.onclick = safe(async () => { b.disabled = true; const r = await api('/noel/door', { n: +b.dataset.n, ...(sim ? { day: sim } : {}) }); await refreshMe(); reveal(r); }));
   v.querySelectorAll('.nl-door.open').forEach(b => b.onclick = () => { const d = n.doors[+b.dataset.n - 1]; reveal({ n: d.n, text: d.text, reward: { coins: d.coins, packs: d.packs } }); });
+};
+views.noelphoto = async v => {
+  if (!me.noel) { tab = 'packs'; return render(); }
+  v.innerHTML = `${pageHead('Surprise de Noël', 'Le Père Noël cherche une tête. Facultatif, comme la dignité.')}<div id="nl-photo"></div><p class="mut" style="text-align:center;font-size:12.5px;padding:10px 16px"><button class="plain" id="np-cal">Retour au calendrier de l'Avent</button></p>`;
+  $('#np-cal')?.addEventListener('click', () => { tab = 'noelcal'; render(); });
+  try { if (!window.NoelCards) await loadScript('/noelcards.js'); await window.NoelCards.photo($('#nl-photo'), { ...ncCtx(), name: me.name }); } catch { $('#nl-photo').innerHTML = '<p class="mut" style="padding:16px">Impossible de charger cet écran. Réessaie dans un instant.</p>'; }
+  if (!$('#nl-photo')?.children.length) $('#nl-photo').innerHTML = '<p class="mut" style="text-align:center;padding:24px 16px">L\'envoi des photos est terminé. Le Père Noël a fermé boutique, et il ne rouvre pas.</p>';
 };
 views.commuend = async v => {
   await loadCommu(true); const c = commu;
@@ -3155,7 +3162,7 @@ function noelPhotoAnnounce(then) {
     <p><b>Article 3.</b> Date limite : <b>mercredi 9 décembre, à minuit</b>. Après, le Père Noël ferme boutique et ne rouvre pas.</p>
     <p class="nl-sign">Le Père Noël vous remercie de votre dévouement. Il ne vous rembourse pas.</p>
     <div class="pq-two"><button class="ic-go" id="nl-ph-go">Participer</button><button class="plain" id="nl-ph-no">Non merci, patron</button></div></div>`;
-  const close = go => { try { localStorage.setItem('wm_news_photo', '1'); } catch { /* ignoré */ } m.hidden = true; m.innerHTML = ''; if (go) { window.__nlGoPhoto = true; tab = 'noelcal'; render(); } else then(); };
+  const close = go => { try { localStorage.setItem('wm_news_photo', '1'); } catch { /* ignoré */ } m.hidden = true; m.innerHTML = ''; if (go) { tab = 'noelphoto'; render(); } else then(); };
   $('#nl-ph-go').onclick = () => close(true); $('#nl-ph-no').onclick = () => close(false); m.onclick = e => { if (e.target === m) close(false); };
 }
 /** Communiqué : fin de la propriété privée (cartes d'album non uniques, heure collective). Une seule fois par joueur. */
@@ -3219,7 +3226,7 @@ const nuiOn = () => !ussrUiOn() && !(me?.admin && prefOf('wm_nui_off') === '1');
 const NGROUP = {
   packs: 'packs', commustart: 'packs',
   coll: 'coll', album: 'coll', albums: 'coll', search: 'coll', trades: 'coll', expeditions: 'coll',
-  jouer: 'jouer', duel: 'jouer', tournaments: 'jouer', tournament: 'jouer', quests: 'jouer', dquiz: 'jouer', hilo: 'jouer', events: 'jouer', noelcal: 'jouer', potato: 'jouer', gulag: 'jouer', tsar: 'jouer', plan: 'jouer', commutop: 'jouer', commurules: 'jouer', commuend: 'jouer',
+  jouer: 'jouer', duel: 'jouer', tournaments: 'jouer', tournament: 'jouer', quests: 'jouer', dquiz: 'jouer', hilo: 'jouer', events: 'jouer', noelcal: 'jouer', noelphoto: 'jouer', potato: 'jouer', gulag: 'jouer', tsar: 'jouer', plan: 'jouer', commutop: 'jouer', commurules: 'jouer', commuend: 'jouer',
   marche: 'marche', market: 'marche', bourse: 'marche', bank: 'marche', trends: 'marche', themepacks: 'marche',
   perso: 'menu', noelhub: 'menu', feed: 'menu', msg: 'menu', chat: 'menu', friends: 'menu', rank: 'menu', ach: 'menu', settings: 'menu', customize: 'menu', admin: 'menu', player: 'menu',
 };
@@ -3227,7 +3234,7 @@ const NGROUP = {
 const NPARENT = {
   album: ['coll', 'Collection'], albums: ['coll', 'Collection'], search: ['coll', 'Collection'], trades: ['coll', 'Collection'], expeditions: ['coll', 'Collection'],
   market: ['marche', 'Marché'], bourse: ['marche', 'Marché'], bank: ['marche', 'Marché'], trends: ['marche', 'Marché'], themepacks: ['marche', 'Marché'],
-  duel: ['jouer', 'Jouer'], tournaments: ['jouer', 'Jouer'], tournament: ['tournaments', 'Tournois'], quests: ['jouer', 'Jouer'], dquiz: ['jouer', 'Jouer'], hilo: ['jouer', 'Jouer'], events: ['jouer', 'Jouer'], noelcal: ['jouer', 'Jouer'], potato: ['jouer', 'Jouer'], gulag: ['jouer', 'Jouer'], tsar: ['jouer', 'Jouer'],
+  duel: ['jouer', 'Jouer'], tournaments: ['jouer', 'Jouer'], tournament: ['tournaments', 'Tournois'], quests: ['jouer', 'Jouer'], dquiz: ['jouer', 'Jouer'], hilo: ['jouer', 'Jouer'], events: ['jouer', 'Jouer'], noelcal: ['jouer', 'Jouer'], noelphoto: ['jouer', 'Jouer'], potato: ['jouer', 'Jouer'], gulag: ['jouer', 'Jouer'], tsar: ['jouer', 'Jouer'],
   perso: ['menu', 'Menu'], noelhub: ['menu', 'Menu'], feed: ['menu', 'Menu'], msg: ['menu', 'Menu'], chat: ['msg', 'Messages'], friends: ['menu', 'Menu'], rank: ['menu', 'Menu'], ach: ['menu', 'Menu'], settings: ['menu', 'Menu'], customize: ['menu', 'Menu'], admin: ['menu', 'Menu'],
 };
 const NUI_NAV = [['packs', 'home', 'Accueil'], ['coll', 'album', 'Collection'], ['jouer', 'play', 'Jouer'], ['marche', 'market', 'Marché'], ['menu', 'menu', 'Menu']]

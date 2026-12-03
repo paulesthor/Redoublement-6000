@@ -60,7 +60,7 @@ setDay(5);
 [s, r] = await call(B, 'GET', '/api/me'); ok('indicateur du reste présent', r.noelx === 1);
 await q("INSERT INTO event_progress (key, user_id, n) VALUES ('nl:flocons', ?, 200) ON CONFLICT (key, user_id) DO UPDATE SET n = 200", (await q("SELECT id FROM users WHERE name = 'Bob'"))[0].id);
 [s, r] = await call(B, 'POST', '/api/noel/hotte', { n: 1 }); ok('hotte accessible à un joueur', s === 200, J([s, r]));
-[s, r] = await call(B, 'POST', '/api/noel/photo', { data: JPG, consent: true }); ok('envoi de photo accepté', s === 200);
+[s, r] = await call(B, 'POST', '/api/noel/photo', { data: JPG, consent: true }); ok('photo déjà acceptée : renvoi refusé (409)', s === 409);
 [s, r] = await call(B, 'GET', '/api/albums'); ok('album de Noël visible', r.albums[0].id === 'noel');
 [s, r] = await call(A, 'POST', '/api/noel/set', { on: true, scope: 'all', extras: false }); [s, r] = await call(B, 'POST', '/api/noel/hotte', { n: 1 });
 ok('« Retirer le reste » : refermé pour les joueurs', s === 403);

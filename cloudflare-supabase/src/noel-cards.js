@@ -128,6 +128,8 @@ export function installNoelCards(d, h) {
     await photoGate(env, user);
     if (Date.now() > PHOTO_END && !user.is_admin) bad('La date limite est dépassée : le Père Noël a fermé boutique.', 403);
     if (body.consent !== true) bad('Il faut accepter les conditions pour envoyer ta photo', 400);
+    const prev = await one(env, 'SELECT status FROM noel_photos WHERE user_id = ?', user.id);
+    if (prev?.status === 'accepted' && !user.is_admin) bad('Ta photo est déjà acceptée : le Père Noël ne la change plus', 409);   // pas de remplacement après validation
     const data = String(body.data || '');
     if (data.length > PHOTO_MAX || !isJpeg64(data)) bad('Photo invalide : un JPEG d\'environ 900 Ko au plus (l\'appli le compresse toute seule)', 400);
     await run(env, "INSERT INTO noel_photos (user_id, data, ts, status, reason, reviewed) VALUES (?,?,?,'pending',NULL,NULL) ON CONFLICT (user_id) DO UPDATE SET data = excluded.data, ts = excluded.ts, status = 'pending', reason = NULL, reviewed = NULL", user.id, data, now());

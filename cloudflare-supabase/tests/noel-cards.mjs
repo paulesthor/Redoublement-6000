@@ -97,6 +97,7 @@ const bigJpg = n => Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer
 [s, r] = await call(A, 'GET', '/api/noel/photos-admin'); ok('liste administrateur : statuts, motifs possibles et date limite', r.photos[0].status === 'pending' && r.reasons.length === 3 && r.open === true && r.until === Date.parse('2026-12-09T23:59:59+01:00'), J(r.reasons));
 [s, r] = await call(A, 'POST', '/api/noel/photo-review', { uid: bob, decision: 'accept' }); ok('l\'administrateur accepte la photo', s === 200 && r.status === 'accepted');
 [s, r] = await call(B, 'GET', '/api/noel/photo'); ok('le joueur voit « acceptée », sans savoir pourquoi', r.status === 'accepted' && r.card === null, J(r));
+[s, r] = await call(B, 'POST', '/api/noel/photo', { data: JPG, consent: true }); ok('photo acceptée : le joueur ne peut plus la remplacer (409)', s === 409, J(r));
 const ART = 'Bob de l\'Atelier est un lutin de seconde classe. Il a longtemps cru que le salaire était une légende. Aucune source ne contredit cette thèse.';
 [s, r] = await call(A, 'POST', '/api/noel/pcard', { uid: bob, title: 'Bob de l\'Atelier', extract: ART, data: JPG }); ok('administrateur : crée la carte de Bob (article complet + image)', s === 200 && r.id === PCARD_BASE + bob, J(r));
 const card = (await q('SELECT title, extract, image, rarity, enriched FROM cards WHERE id = ?', PCARD_BASE + bob))[0];

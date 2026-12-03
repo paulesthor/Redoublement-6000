@@ -102,7 +102,7 @@ ok('onglet désactivé : aucune entrée Noël dans le menu', await p.evaluate(()
 await p.check('#st-noeltab'); await p.waitForTimeout(500);
 ok('option cochée : mémorisée', await p.evaluate(() => prefOf('wm_noel_tab') === '1' && noelTab()));
 ok('menu (nouvelle interface) : l\'entrée Noël apparaît', await p.evaluate(() => { nuMenu(); const t = document.querySelector('#modal').textContent; const ok1 = /Noël/.test(t) && /Calendrier, cartes, photos/.test(t); document.querySelector('[data-go=noelhub]')?.click(); return ok1; }));
-await p.waitForSelector('#nh-admin .nc-admin', { timeout: 8000 }); await p.waitForTimeout(800);
+await p.waitForSelector('#nh-admin #nl-secs', { state: 'attached', timeout: 8000 }); await p.waitForTimeout(800);
 ok('onglet Noël : accès rapide, hotte et panneaux admin au même endroit', !!(await p.$('#nh-cal')) && (await p.$$('#nl-extra .nc-block')).length === 2 && !!(await p.$('#nl-me')) && !!(await p.$('#nc-prev')) && true);
 ok('onglet Noël : mise en forme propre', (await over()).length === 0, J(await over())); await p.screenshot({ path: SHT + 'noel-onglet.png' });
 await p.click('#nh-cal'); await p.waitForSelector('.nl-grid'); ok('onglet Noël : le calendrier s\'ouvre depuis l\'accès rapide', true);

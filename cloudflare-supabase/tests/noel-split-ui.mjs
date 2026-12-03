@@ -54,7 +54,7 @@ ok('écran Événements : la « Surprise de Noël » est présente, sans le mot 
 const evover = await p.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1); ok('écran Événements : aucun débordement', !evover);
 await p.screenshot({ path: SHT + 'split-evenements.png' });
 await p.click('#ev-noel-photo'); await p.waitForSelector('#pq', { timeout: 6000 }); await p.waitForTimeout(600);
-ok('« Participer » ouvre le calendrier et amène au bloc photo', await p.evaluate(() => { const r = document.querySelector('#nl-photo').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; }));
+ok('« Participer » (Événements) ouvre directement l\'écran photo', await p.evaluate(() => tab === 'noelphoto' && !document.querySelector('.nl-grid') && /Surprise de Noël/.test(document.querySelector('#view h1').textContent) && !!document.querySelector('#pq')));
 await p.evaluate(async () => { tab = 'events'; await render(); }); await p.waitForSelector('.evcard.noel [data-go=noelcal]'); await p.click('.evcard.noel [data-go=noelcal]'); await p.waitForSelector('.nl-grid'); ok('« Ouvrir le calendrier » ouvre le calendrier', true);
 // l'administrateur voit d'abord comme un joueur (calendrier seul), puis tout avec l'aperçu
 let pa = await mkT(A, { wm_ussr_ui: '0', wm_noel_day: '9' });
@@ -63,7 +63,7 @@ ok('administrateur : par défaut il voit seulement le calendrier, comme un joueu
 await call(A, 'POST', '/api/noel/set', { on: true, scope: 'all', preview: true });
 await pa.evaluate(async () => { await refreshMe(); tab = 'noelcal'; await render(); }); await pa.waitForSelector('.nl-grid'); await pa.waitForTimeout(900);
 ok('administrateur avec l\'aperçu : jeux, hotte et ma carte visibles', !!(await pa.$('.nl-game')) && !!(await pa.$('.nc-block')));
-await pa.evaluate(async () => { adminTab = 'noel'; tab = 'admin'; await render(); }); await pa.waitForSelector('#nl-xon', { timeout: 8000 }); await pa.waitForTimeout(600);
+await pa.evaluate(async () => { localStorage.setItem('wm_noel_sec', 'cal'); adminTab = 'noel'; tab = 'admin'; await render(); }); await pa.waitForSelector('#nl-xon', { timeout: 8000 }); await pa.waitForTimeout(600);
 ok('administration : boutons « Lancer le reste pour tous » et « Retirer le reste »', !!(await pa.$('#nl-xon')) && !!(await pa.$('#nl-xoff')) && /pour toi seul/.test(await pa.textContent('#nl-xon').then(() => pa.textContent('#adm'))));
 ok('administration : bouton d\'aperçu du reste', !!(await pa.$('#nl-prev')) && /Cacher le reste pour moi/.test(await pa.textContent('#nl-prev')));
 await pa.screenshot({ path: SHT + 'split-admin.png' });
