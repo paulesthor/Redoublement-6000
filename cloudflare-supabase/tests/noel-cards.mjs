@@ -101,7 +101,7 @@ const bigJpg = n => Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer
 const ART = 'Bob de l\'Atelier est un lutin de seconde classe. Il a longtemps cru que le salaire était une légende. Aucune source ne contredit cette thèse.';
 [s, r] = await call(A, 'POST', '/api/noel/pcard', { uid: bob, title: 'Bob de l\'Atelier', extract: ART, data: JPG }); ok('administrateur : crée la carte de Bob (article complet + image)', s === 200 && r.id === PCARD_BASE + bob, J(r));
 const card = (await q('SELECT title, extract, image, rarity, enriched FROM cards WHERE id = ?', PCARD_BASE + bob))[0];
-ok('carte de joueur : article, image servie par le jeu, rareté ultra, jamais réécrite par Wikipédia', card.extract === ART && /^\/api\/noel\/card\/\d+\?v=/.test(card.image) && card.rarity === 'ultra' && +card.enriched === 2, J(card));
+ok('carte de joueur : article, image servie par le jeu, rareté légendaire, jamais réécrite par Wikipédia', card.extract === ART && /^\/api\/noel\/card\/\d+\?v=/.test(card.image) && card.rarity === 'legendary' && +card.enriched === 2, J(card));
 [s] = await call(null, 'GET', card.image.split('?')[0]); ok('image de la carte : publique (cartoon seulement)', s === 200);
 [s] = await call(null, 'GET', '/api/noel/card/' + (PCARD_BASE + alice)); ok('image inexistante : 404', s === 404);
 [s] = await call(null, 'GET', '/api/noel/card/1234'); ok('image hors plage de Noël : 404', s === 404);

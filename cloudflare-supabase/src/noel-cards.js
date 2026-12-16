@@ -170,10 +170,10 @@ export function installNoelCards(d, h) {
     if (title.length < 2) bad('Titre de l\'article manquant', 400);
     const ph = await one(env, 'SELECT status FROM noel_photos WHERE user_id = ?', uid);
     if (ph && ph.status !== 'accepted') bad('Valide d\'abord la photo de ce joueur (Accepter)', 400);
-    const id = PCARD_BASE + uid, s = stats(title, 'ultra', 0);
+    const id = PCARD_BASE + uid, s = stats(title, 'legendary', 0);
     const stat = v => { if (v === undefined || v === null || v === '') return null; const n = Math.round(+v); if (!Number.isFinite(n) || n < 0 || n > 15000) bad('Attaque et défense : un nombre entre 0 et 15 000', 400); return n; };
-    const atk = stat(body.atk), def = stat(body.def);   // non renseignées : valeurs calculées d'après le titre (carte ultra rare : 7 000 à 9 000) ; en mise à jour, les valeurs actuelles sont gardées
-    await run(env, "INSERT INTO cards (id, title, extract, image, url, views, rarity, atk, def, shiny, enriched) VALUES (?,?,?,?,?,?,?,?,?,0,2) ON CONFLICT (id) DO UPDATE SET title = excluded.title, extract = excluded.extract, atk = COALESCE(?, cards.atk), def = COALESCE(?, cards.def)", id, title, extract, null, '', 800, 'ultra', atk ?? s.atk, def ?? s.def, atk, def);
+    const atk = stat(body.atk), def = stat(body.def);   // non renseignées : valeurs calculées d'après le titre (carte légendaire : 8 500 à 10 000) ; en mise à jour, les valeurs actuelles sont gardées
+    await run(env, "INSERT INTO cards (id, title, extract, image, url, views, rarity, atk, def, shiny, enriched) VALUES (?,?,?,?,?,?,?,?,?,0,2) ON CONFLICT (id) DO UPDATE SET title = excluded.title, extract = excluded.extract, atk = COALESCE(?, cards.atk), def = COALESCE(?, cards.def)", id, title, extract, null, '', 800, 'legendary', atk ?? s.atk, def ?? s.def, atk, def);
     if (body.data !== undefined) await setArt(env, id, body.data); else { const v = await setting(env, 'noel_cimg_v' + id); if (v) await run(env, 'UPDATE cards SET image = ? WHERE id = ?', `${RENDER_ART(id)}?v=${v}`, id); }
     await run(env, 'UPDATE inventory SET nk = ? WHERE card_id = ?', title.toLowerCase(), id);
     return { ok: true, id };

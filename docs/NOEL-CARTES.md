@@ -14,7 +14,7 @@ Dessins : `Administration → Noël → Album de Noël`, un JPEG par carte. Sans
 À partir du 25 décembre (heure de Paris), à la première ouverture de l'appli : animation « Il descend du ciel », puis chaque joueur reçoit la carte légendaire « Le Petit Jésus de l'entreprise » (une seule fois). L'administrateur peut revoir l'animation, recevoir la carte (jour simulé) et la reprendre à zéro, depuis le même écran. Mettre ta tête sur la carte : envoyer le dessin avec « Dessins des cartes ».
 
 ## Cartes des joueurs
-Chaque joueur peut envoyer une photo (case de consentement obligatoire) depuis le calendrier. La photo n'est vue que par l'administrateur (jamais dans un fichier public) et peut être retirée par le joueur. Tu la confies à l'IA, puis dans `Administration → Noël → Photos des joueurs` tu colles l'article complet (style Wikipédia), le titre et le dessin final : la carte est créée (rareté ultra, non unique, échangeable). Elle entre alors dans la hotte pour tout le monde. Supprimer la carte la retire des collections.
+Chaque joueur peut envoyer une photo (case de consentement obligatoire) depuis le calendrier. La photo n'est vue que par l'administrateur (jamais dans un fichier public) et peut être retirée par le joueur. Tu la confies à l'IA, puis dans `Administration → Noël → Photos des joueurs` tu colles l'article complet (style Wikipédia), le titre et le dessin final : la carte est créée (rareté légendaire, non unique, échangeable). Elle entre alors dans la hotte pour tout le monde. Supprimer la carte la retire des collections.
 
 ## Hotte
 Les flocons gagnés aux jeux se dépensent à la hotte : 60 flocons pour une carte au hasard parmi l'album et les cartes de joueurs, ou cinq tirages d'un coup. Les cartes sont non uniques et échangeables.
