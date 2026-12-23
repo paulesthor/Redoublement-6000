@@ -19,7 +19,7 @@ const store = {
     document.cookie = 'wm_token=; max-age=0; path=/';
   },
 };
-const BUILD = '11.30';   // numéro de build de l'interface (affiché en bas du profil)
+const BUILD = '11.31';   // numéro de build de l'interface (affiché en bas du profil)
 // journal discret (40 derniers évènements) : sert à comprendre un écran blanc ou un rechargement ; visible en touchant 5 fois la ligne « Build » du profil
 const LOADED = new Date();
 const hms = d => d.toLocaleTimeString('fr-FR');
@@ -198,7 +198,8 @@ function onWs(m) {
   else if (m.t === 'friend') onFriend(m);
   else if (m.t === 'dm') onDm(m);
   else if (m.t === 'hit') { recentHits.unshift(m); showHits(recentHits); }
-  else if (m.t === 'refresh') { gcache.clear(); if (m.what === 'events') { if (tab === 'events' && !game) render(); refreshMe(); return; } if ((tab === (m.what === 'auctions' ? 'market' : m.what) || (m.what === 'tournaments' && tab === 'tournament') || (m.what === 'fights' && tab === 'duel' && duelMode === 'live')) && !game) { if (m.what === 'fights') liveSoft?.(); else render(); } if (m.what === 'auctions' && lotOpen) lotSheet(lotOpen); refreshMe(); }
+  else if (m.t === 'refresh') { gcache.clear(); if (m.what === 'auctions' && Date.now() < ownBid) { ownBid = 0; return; }   // l'écho de ma propre enchère : l'écran se met déjà à jour tout seul
+    if (m.what === 'events') { if (tab === 'events' && !game) render(); refreshMe(); return; } if ((tab === (m.what === 'auctions' ? 'market' : m.what) || (m.what === 'tournaments' && tab === 'tournament') || (m.what === 'fights' && tab === 'duel' && duelMode === 'live')) && !game) { if (m.what === 'fights') liveSoft?.(); else render(); } if (m.what === 'auctions' && lotOpen) lotSheet(lotOpen); refreshMe(); }
   else if (m.t === 'challenge') {
     $('#modal').hidden = false;
     $('#modal').innerHTML = `<div><h2>Défi</h2><p>${esc(m.name)} te propose un ${m.mode === 'battle' ? 'combat de cartes' : m.mode === 'stake' ? 'duel à la mise : vous misez chacun une carte et le gagnant garde les deux' : 'duel de quiz'}.</p>
@@ -285,12 +286,13 @@ async function lotSheet(id) {
   if (!a.mine) {
     $('#bid-q').onclick = e => { const b = e.target.closest('button'); if (b) $('#bid-v').value = min + +b.dataset.d; };
     $('#bid-ok').onclick = safe(async () => {
-      await api(`/auctions/${id}/bid`, { amount: $('#bid-v').value });
-      toast('Offre envoyée'); await refreshMe(); await lotSheet(id); if (tab === 'market') render();
+      ownBid = Date.now() + 3000;
+      try { await api(`/auctions/${id}/bid`, { amount: $('#bid-v').value }); } catch (e) { ownBid = 0; throw e; }
+      toast('Offre envoyée'); if (tab === 'market') render(); await Promise.all([refreshMe(), lotSheet(id)]);
     });
   }
 }
-let lotTick = null;
+let lotTick = null, ownBid = 0;
 
 // ---------- dialogues (remplacent prompt/confirm, plus agréables au doigt) ----------
 function ask(title, fields = [], { text = '', ok = 'Valider' } = {}) {
@@ -1728,7 +1730,7 @@ const render = safe(async () => {
   const key = tab + ':' + (tab === 'player' ? playerId : ''), keepY = key === lastRenderKey ? window.scrollY : 0;   // même page qui se rafraîchit (enchère, évènement serveur) : on ne remonte pas en haut
   const prevKey = lastRenderKey; lastRenderKey = key;
   if (tab === 'duel' && game) return renderGame();
-  const v = $('#view'), sk = setTimeout(() => { v.innerHTML = SKELETON; }, key === prevKey && tab === 'duel' && duelMode === 'live' ? 1e9 : 140);   // squelette si les données tardent
+  const v = $('#view'), sk = setTimeout(() => { v.innerHTML = SKELETON; }, key === prevKey && tab === 'duel' && duelMode === 'live' ? 1e9 : key !== prevKey ? 16 : 140);   // squelette : tout de suite quand on change de page (le clic doit se voir), un peu plus tard pour un simple rafraîchissement
   const tr = Date.now(), name = tab; let fine = false;
   try { await views[tab](v); fine = true; } finally { clearTimeout(sk); chronoTab(name, tr, fine); }
   labelTables($('#view'));
@@ -1737,7 +1739,13 @@ const render = safe(async () => {
   else window.scrollTo(0, keepY);
   fitLock(); setTimeout(fitLock, 250); setTimeout(fitLock, 1000);
 });
-async function refreshMe() {
+/** Profil relu : plusieurs demandes en même temps n'en font qu'une ; une demande arrivée pendant une lecture en déclenche une seule autre, juste après (données toujours à jour). */
+let meRun = null, meNext = null;
+function refreshMe() {
+  if (!meRun) { meRun = refreshMeNow().finally(() => { meRun = null; }); return meRun; }
+  return meNext ??= meRun.catch(() => {}).then(() => { meNext = null; return refreshMe(); });
+}
+async function refreshMeNow() {
   me = await api('/me');
   if (me.banned) { banScreen(me.banMsg); return; }
   // l'état de l'événement et les scripts du thème sont prêts AVANT le premier affichage : plus d'accueil classique qui apparaît puis se corrige
@@ -2230,28 +2238,33 @@ views.albums = async v => {
 /** Dix paquets d'un coup (ouverture, achat ou paquets du jour) : demande au serveur, puis animation « pile de dix boosters ». again() décrit le bouton « en rouvrir dix » ; renvoie 'again' si le joueur le choisit. */
 async function tenFlow(path, body, again) {
   if (ussrOn()) await loadUssr().catch(() => {});
-  // dix requêtes normales à la suite (une seule requête pour dix paquets dépasserait les limites du serveur) ; si l'une échoue en route, on montre ce qui a été ouvert
+  // dix requêtes normales, deux à la fois (une seule requête pour dix paquets dépasserait les limites du serveur) ; si l'une échoue en route, on montre ce qui a été ouvert
+  // chaque paquet a son numéro (rid) : si la réponse se perd, le nouvel essai reçoit le même paquet au lieu d'en ouvrir un second
+  const lanes = path.startsWith('/commu') ? 1 : 2;                                 // les colis de l'événement n'ont pas de numéro : un par un, comme avant
   const packsPromise = (async () => {
-    const out = [], t0 = Date.now(), times = [];                                     // chrono (compte administrateur seulement) : attente réelle vue du téléphone, paquet par paquet
+    const out = [], t0 = Date.now(), times = []; let next = 0, lastErr = null;     // chrono (compte administrateur seulement) : attente réelle vue du téléphone, paquet par paquet
     const chrono = () => { if (chronoMe()) report('chrono x10', '', `total ${((Date.now() - t0) / 1000).toFixed(1)} s · ${out.length} paquets · par paquet : ${times.join(' / ')}`); };
-    for (let i = 0; i < 10; i++) {
-      const ti = Date.now(); let r, err, n = 0;
-      for (let t = 0; t < 6 && !r; t++) {                                           // coupure réseau passagère (iPhone) ou serveur surchargé : jusqu'à 5 nouveaux essais espacés (environ 25 s au total)
-        try { n++; r = await api(path, body || {}); }
-        catch (e) {
-          err = e; jlog(`×10 : paquet ${i + 1}, essai ${t + 1} raté (${String(e.message).slice(0, 60)})`); report('x10 ' + path, e, `paquet ${i + 1}/10, essai ${t + 1}`);
-          if (e.status && e.status < 500 && e.status !== 429) break;               // refus normal du serveur (pas assez de pièces, plus de paquet, sanction…) : inutile de réessayer
-          await new Promise(res => setTimeout(res, 500 * (t + 1) ** 2));
+    const lane = async () => {
+      while (next < 10 && !lastErr) {
+        const i = next++, ti = Date.now(), rid = [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join(''); let r, err, n = 0;
+        for (let t = 0; t < 6 && !r; t++) {                                         // coupure réseau passagère (iPhone) ou serveur surchargé : jusqu'à 5 nouveaux essais espacés (environ 25 s au total)
+          try { n++; r = await api(path, { ...(body || {}), ...(lanes > 1 ? { rid, retry: t } : {}) }); }
+          catch (e) {
+            err = e; jlog(`×10 : paquet ${i + 1}, essai ${t + 1} raté (${String(e.message).slice(0, 60)})`); report('x10 ' + path, e, `paquet ${i + 1}/10, essai ${t + 1}`);
+            if (e.status && e.status < 500 && e.status !== 429) break;             // refus normal du serveur (pas assez de pièces, plus de paquet, sanction…) : inutile de réessayer
+            await new Promise(res => setTimeout(res, 500 * (t + 1) ** 2));
+          }
         }
+        times.push(`${((Date.now() - ti) / 1000).toFixed(1)} s${n > 1 ? ` (${n} essais)` : ''}`);
+        if (!r) { lastErr ||= err; return; }
+        r.cards.god = !!r.god; r.cards.fake = !!r.fake; out.push(r.cards); lastPack = r;
+        if (out.length === 1) schedulePrefetch();
       }
-      times.push(`${((Date.now() - ti) / 1000).toFixed(1)} s${n > 1 ? ` (${n} essais)` : ''}`);
-      if (!r) {
-        if (!out.length) { chrono(); throw err; } toast(`${out.length} paquet${out.length > 1 ? 's' : ''} sur 10 ouvert${out.length > 1 ? 's' : ''} (${err?.message || 'erreur serveur'}). Les ${10 - out.length} autres sont toujours dans ton stock.`); break;
-      }
-      r.cards.god = !!r.god; r.cards.fake = !!r.fake; out.push(r.cards); lastPack = r;
-      if (i === 0) schedulePrefetch();
-    }
+    };
+    await Promise.all(Array.from({ length: lanes }, lane));
     chrono();
+    if (!out.length) throw lastErr;
+    if (out.length < 10) toast(`${out.length} paquet${out.length > 1 ? 's' : ''} sur 10 ouvert${out.length > 1 ? 's' : ''} (${lastErr?.message || 'erreur serveur'}). Les ${10 - out.length} autres sont toujours dans ton stock.`);
     refreshMe().catch(() => {});
     return out;
   })();
@@ -3355,7 +3368,7 @@ function nuBind(v) {
 /** Après l'affichage de l'accueil : récupère les dividendes de collection (le seul chiffre qui n'est pas déjà connu). */
 function nuHomeAsync(v) {
   nuBind(v);
-  api('/bank').then(b => { const c = +(b?.dividends?.claimable || 0); if (c !== nuDv) { nuDv = c; const t = v.querySelector('#nu-today'); if (t) { t.innerHTML = nuTiles(); nuBind(v); } } }).catch(() => {});
+  api('/bank?lite=1').then(b => { const c = +(b?.dividends?.claimable || 0); if (c !== nuDv) { nuDv = c; const t = v.querySelector('#nu-today'); if (t) { t.innerHTML = nuTiles(); nuBind(v); } } }).catch(() => {});
 }
 views.coll = async v => {
   const S = await api('/album/stats').catch(() => null);
@@ -3375,7 +3388,7 @@ views.jouer = async v => {
   nuBind(v);
 };
 views.marche = async v => {
-  const b = await api('/bank').catch(() => null); if (b) nuDv = +(b.dividends?.claimable || 0);
+  const b = await api('/bank?lite=1').catch(() => null); if (b) nuDv = +(b.dividends?.claimable || 0);
   v.innerHTML = `${pageHead('Marché', 'Acheter, vendre et gagner des pièces')}
     ${nuFeat('market', 'Place des joueurs', 'Marché', 'Enchères, échanges et ventes', 'plain')}
     ${nuSec('Gagner des pièces', nuList([nuRow('bank', 'building', 'Banque', nuDv > 0 ? `Dividendes : +${fmt(nuDv)} à récupérer` : 'Épargne et dividendes', nuDv > 0 ? 1 : 0), nuRow('bourse', 'market', 'Bourse', 'Paris sur les vues Wikipédia'), nuRow('themepacks', 'packs', 'Paquets du jour', 'Une catégorie de légendaires'), nuRow('trends', 'chart', 'Tendances', 'Cours et alertes')]))}`;

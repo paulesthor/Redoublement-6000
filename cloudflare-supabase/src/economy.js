@@ -245,9 +245,17 @@ export function installEconomy(d) {
   /** Courbe des dividendes : « off » (plafond fixe), « admin » (aperçu pour l'administrateur), « all » (tout le monde). */
   const curveMode = async env => (await one(env, "SELECT value FROM settings WHERE key = 'div_curve'").catch(() => null))?.value || 'off';
   const curveFor = async (env, user) => { const m = await curveMode(env); return m === 'all' || (m === 'admin' && !!user.is_admin); };
-  async function dividends(env, user) {
+  /** Résumé de la collection pour les dividendes : relire des dizaines de milliers de cartes coûte cher, on le garde 5 min (toujours relu au moment de la récupération). */
+  const invCache = new Map();
+  async function invOf(env, uid, fresh) {
+    const hit = invCache.get(uid);
+    if (!fresh && hit && now() - hit.t < (globalThis.__CACHE_MS ?? 300000)) return hit.v;
+    const v = await all(env, 'SELECT rar, sh, COUNT(*) n, COALESCE(SUM(lvl), 0) l FROM inventory WHERE user_id = ? GROUP BY rar, sh', uid);
+    if (invCache.size > 2000) invCache.clear(); invCache.set(uid, { t: now(), v }); return v;
+  }
+  async function dividends(env, user, fresh = false) {
     const uid = user.id, curve = await curveFor(env, user);
-    const [rows, albums, u] = await Promise.all([all(env, 'SELECT rar, sh, COUNT(*) n, COALESCE(SUM(lvl), 0) l FROM inventory WHERE user_id = ? GROUP BY rar, sh', uid), albumCount(env, uid), one(env, 'SELECT div_day FROM users WHERE id = ?', uid)]);
+    const [rows, albums, u] = await Promise.all([invOf(env, uid, fresh), albumCount(env, uid), one(env, 'SELECT div_day FROM users WHERE id = ?', uid)]);
     const by = DIV.rate.map(() => 0); let daily = 0;
     for (const r of rows) { const v = (r.n + r.l * DIV.lvl) * DIV.rate[r.rar] * (r.sh ? DIV.shiny : 1); by[r.rar] += v; daily += v; }
     const bonus = albums * DIV.album; daily += bonus;
@@ -255,8 +263,9 @@ export function installEconomy(d) {
     const days = Math.min(DIV.maxDays, gap), raw = Math.floor(daily), capped = divGain(raw, curve);
     return { daily: capped, raw, cap: curve ? DIV.cap + DIV.extra : DIV.cap, curve, byRarity: by.map(Math.floor), albums, bonus, days, maxDays: DIV.maxDays, claimable: capped * days, today };
   }
-  route('GET', '/api/bank', async ({ env, user }) => {
+  route('GET', '/api/bank', async ({ env, user, query }) => {
     await ensureGameSchema(env);
+    if (query.get('lite')) return { dividends: { claimable: user.div_day === dayKey() ? 0 : (await dividends(env, user)).claimable } };   // accueil et marché : seulement la pastille « à récupérer » (déjà récupéré aujourd'hui : aucune lecture)
     const [s, dv] = await Promise.all([savings(env, user.id), dividends(env, user)]);
     const frozen = await savingsFrozen?.(env, user) || 0;
     return { coins: user.coins, savings: { frozen, amount: s.amount, interest: s.interest, locked: s.locked, rate: s.rate, cap: s.cap, lockDays: BANK.lockDays, fee: BANK.fee, perDay: Math.floor(s.amount * s.rate), leg: !s.on ? null : { n: s.n, max: BANK.legMax, rate: BANK.legRate, cap: BANK.legCap, baseRate: BANK.rate, baseCap: BANK.cap } }, dividends: dv, divRates: DIV.rate, divLvl: DIV.lvl };
@@ -327,7 +336,7 @@ export function installEconomy(d) {
   });
   route('POST', '/api/bank/dividends/claim', async ({ env, ctx, user }) => {
     await ensureGameSchema(env);
-    const dv = await dividends(env, user);
+    const dv = await dividends(env, user, true);
     if (!dv.claimable) bad('Aucun dividende à récupérer pour le moment');
     const ok_ = await run(env, 'UPDATE users SET coins = coins + ?, div_day = ? WHERE id = ? AND (div_day IS NULL OR div_day < ?)', dv.claimable, dv.today, user.id, dv.today);
     if (!ok_.meta.changes) bad('Déjà récupérés aujourd’hui');

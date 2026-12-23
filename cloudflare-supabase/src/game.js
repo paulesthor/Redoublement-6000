@@ -144,6 +144,8 @@ export async function ensureGameSchema(env) {
     'ALTER TABLE cards ADD COLUMN IF NOT EXISTS beta INTEGER NOT NULL DEFAULT 0',   // 1 = carte fondateur (halo « bêta »)
     'CREATE TABLE IF NOT EXISTS legend_taken (card_id BIGINT PRIMARY KEY, ts BIGINT NOT NULL)', 'ALTER TABLE legend_taken ENABLE ROW LEVEL SECURITY',   // légendaires uniques : cartes légendaires qui existent déjà
     'ALTER TABLE trades ALTER COLUMN want_card DROP NOT NULL', 'ALTER TABLE trades ADD COLUMN IF NOT EXISTS price BIGINT',   // vente directe : carte contre pièces (pas de carte demandée)
+    // ouvertures terminées, avec le numéro choisi par l'appli : si la réponse se perd en route, l'essai suivant reçoit le MÊME paquet au lieu d'en ouvrir un second
+    'CREATE TABLE IF NOT EXISTS open_log (user_id BIGINT NOT NULL, rid TEXT NOT NULL, cards TEXT NOT NULL, ts BIGINT NOT NULL, PRIMARY KEY (user_id, rid))', 'ALTER TABLE open_log ENABLE ROW LEVEL SECURITY',
     ...FEED_TABLES, ...CAMP_TABLES, ...PLAN_TABLES,
     'CREATE TABLE IF NOT EXISTS card_seen (user_id BIGINT NOT NULL, card_id BIGINT NOT NULL, ts BIGINT NOT NULL, PRIMARY KEY (user_id, card_id))',
     'ALTER TABLE card_seen ENABLE ROW LEVEL SECURITY',

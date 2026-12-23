@@ -10,13 +10,13 @@ const REFUND = {                      // type -> requête de remboursement (le p
 };
 export function installPackGuard(d) {
   const { st, run, all, now, ensureGameSchema, randomHex } = d;
-  const mark = (type, extra = '') => `po:${type}${extra}:${Math.floor(now() / 1000)}:${randomHex(4)}`;
+  const mark = (type, extra = '', rid = '') => `po:${type}${extra}:${Math.floor(now() / 1000)}:${rid || randomHex(4)}`;
   const priceOf = key => +(/^po:b(\d+):/.exec(key)?.[1] || 0);
   const typeOf = key => key.split(':')[1][0];
   /** Prend le paquet : marqueur + prise dans une transaction. Renvoie { ok, key } ; ok = false si la prise a été refusée (plus de stock). */
-  async function take(env, uid, claimStmt, type, extra = '') {
+  async function take(env, uid, claimStmt, type, extra = '', rid = '') {
     await ensureGameSchema(env);
-    const key = mark(type, extra);
+    const key = mark(type, extra, rid);
     const res = await env.DB.batch([st(env, 'INSERT INTO event_progress (key, user_id, n) VALUES (?,?,?)', key, uid, Math.floor(now() / 1000)), claimStmt]);
     if (!res[1].meta.changes) { await run(env, 'DELETE FROM event_progress WHERE key = ? AND user_id = ?', key, uid).catch(() => {}); return { ok: false, key }; }
     return { ok: true, key };

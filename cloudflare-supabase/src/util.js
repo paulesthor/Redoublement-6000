@@ -53,6 +53,22 @@ export async function randomPool(env, n) {
   }
   return [...seen.values()].sort(() => Math.random() - .5).slice(0, n);
 }
+/** Résultat lourd et commun à tous (prix moyens, totaux) : gardé en mémoire et dans settings ; périmé, il est rendu tel quel et recalculé en arrière-plan. `wait` : au tout premier calcul, attendre (sinon null). */
+const kept = new Map(), keeping = new Set();
+export async function keep(env, ctx, key, maxAge, compute, wait = true) {
+  const age = globalThis.__CACHE_MS ?? maxAge, fresh = x => x && Date.now() - x.t < age;
+  if (!fresh(kept.get(key))) { try { const r = await one(env, 'SELECT value FROM settings WHERE key = ?', 'keep:' + key); if (r) kept.set(key, JSON.parse(r.value)); } catch { /* pas encore rangé */ } }
+  const hit = kept.get(key);
+  if (fresh(hit)) return hit.v;
+  const redo = async () => {
+    const x = { t: Date.now(), v: await compute() }; kept.set(key, x);
+    await run(env, 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', 'keep:' + key, JSON.stringify(x));
+    return x.v;
+  };
+  if ((!hit && wait) || age === 0) return redo();
+  if (!keeping.has(key)) { keeping.add(key); ctx.waitUntil(redo().catch(e => console.error('keep ' + key, e?.message)).finally(() => keeping.delete(key))); }
+  return hit?.v ?? null;
+}
 export const placeholders = n => Array(n).fill('?').join(',');
 export const cardRows = (env, ids) => (ids.length ? all(env, `SELECT * FROM cards WHERE id IN (${placeholders(ids.length)})`, ...ids) : Promise.resolve([]));
 

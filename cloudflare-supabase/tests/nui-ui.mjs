@@ -40,7 +40,7 @@ import { AUDIT } from './nui-audit.mjs';
 const WIDTHS = [320, 360, 390, 430, 768, 1100];
 const nuMock = { v: 84 };
 let p = await mkT(A, { wm_nui_off: '0', wm_ussr_ui: '0' });
-await p.route('**/api/bank', r => r.request().method() === 'GET' ? r.fulfill({ json: { coins: 690, savings: { amount: 0, rate: 0.006, perDay: 0, cap: 5000, lockDays: 7, fee: 0.1, locked: 0, frozen: 0, interest: 0 }, dividends: { daily: 12, cap: 100, raw: 12, maxDays: 7, byRarity: [3, 2, 0, 0, 0, 0], bonus: 0, albums: 0, claimable: nuMock.v, days: 1 } } }) : r.fallback());
+await p.route(/\/api\/bank(\?lite=1)?$/, r => r.request().method() === 'GET' ? r.fulfill({ json: { coins: 690, savings: { amount: 0, rate: 0.006, perDay: 0, cap: 5000, lockDays: 7, fee: 0.1, locked: 0, frozen: 0, interest: 0 }, dividends: { daily: 12, cap: 100, raw: 12, maxDays: 7, byRarity: [3, 2, 0, 0, 0, 0], bonus: 0, albums: 0, claimable: nuMock.v, days: 1 } } }) : r.fallback());
 await p.route('**/api/bank/dividends/claim', r => { nuMock.v = 0; return r.fulfill({ json: { got: 84 } }); });
 await p.evaluate(async () => { await refreshMe(); const H = 3600000; me.ev = [{ id: 'album:x', kind: 'album', name: 'Album « Coupe du monde »', emoji: '🏆', end: Date.now() + 6 * 24 * H + 4 * H }, { id: 'golden:x', kind: 'golden', name: 'Heure dorée', emoji: '✨', end: Date.now() + 41 * 60000 }]; });
 ok('la nouvelle interface est active pour l\'administrateur', await p.evaluate(() => nuiOn() && document.body.classList.contains('nui')));

@@ -1,5 +1,5 @@
 import CFG from './config.js';
-import { SHINY_OFFSET, SHARD, RANK, stats, urlOf, caseSql, HttpError, bad, json, one, all, run, st, placeholders, cardRows,
+import { SHINY_OFFSET, SHARD, RANK, stats, urlOf, caseSql, HttpError, bad, json, one, all, run, st, placeholders, keep, cardRows,
   userFromToken, hash, hashPw, randomHex, notify, searchBucket, flushUsage, randomPool, isQuotaError, nextResetMs, QUOTA_MSG, meter, takeMeter, recHttp } from './util.js';
 import { withDb } from './pg.js';
 import { handleMigrate } from './migrate.js';
@@ -89,7 +89,7 @@ const godRarities = n => {
 const REUSE = { common: 1, uncommon: 1 }, REUSE_RENEW = 0.25;
 const reserveCountsCache = { t: 0, v: {} };
 async function reserveCounts(env) {
-  if (now() - reserveCountsCache.t > 300000) { reserveCountsCache.v = Object.fromEntries((await all(env, 'SELECT rarity, COUNT(*) n, MIN(id) lo, MAX(id) hi FROM reserve GROUP BY rarity')).map(r => [r.rarity, r])); reserveCountsCache.t = now(); }
+  if (now() - reserveCountsCache.t > (globalThis.__CACHE_MS ?? 300000)) { reserveCountsCache.v = Object.fromEntries((await all(env, 'SELECT rarity, COUNT(*) n, MIN(id) lo, MAX(id) hi FROM reserve GROUP BY rarity')).map(r => [r.rarity, r])); reserveCountsCache.t = now(); }
   return reserveCountsCache.v;
 }
 /** Cartes déjà connues (texte récupéré), au hasard, une par emplacement demandé [[indice, rareté]…] : de préférence des cartes que le joueur n'a pas. Un seul appel à la base ; emplacement absent du résultat = rien trouvé. */
@@ -118,7 +118,7 @@ async function drawCards(env, origin, n, w = CFG.DROP, theme = null, ev = null, 
     const counts = await reserveCounts(env);
     // carte au hasard sans parcourir la table : on part d'un identifiant tiré entre le plus petit et le plus grand (une seule ligne lue)
     const reads = rarities.map(r => (theme || uniq) && r === 'legendary' ? st(env, 'SELECT id FROM reserve WHERE false') : REUSE[r] && counts[r]?.n > 0 ? st(env, 'SELECT id FROM reserve WHERE rarity = ? AND id >= ? LIMIT 1', r, counts[r].lo + Math.floor(Math.random() * (counts[r].hi - counts[r].lo + 1))) : null);
-    const res = await env.DB.batch(rarities.map((r, i) => reads[i] ?? st(env, 'DELETE FROM reserve WHERE id = (SELECT id FROM reserve WHERE rarity = ? LIMIT 1) RETURNING id', r)));
+    const res = !rarities.some(r => counts[r]?.n > 0 && !((theme || uniq) && r === 'legendary')) ? rarities.map(() => ({})) : await env.DB.batch(rarities.map((r, i) => reads[i] ?? st(env, 'DELETE FROM reserve WHERE id = (SELECT id FROM reserve WHERE rarity = ? LIMIT 1) RETURNING id', r)));
     claimed = res.map(x => x.results?.[0]?.id ?? null);
     const renew = claimed.filter((id, i) => id && reads[i] && Math.random() < REUSE_RENEW);
     if (renew.length) { reserveCountsCache.t = 0; env.DB.batch(renew.map(id => st(env, 'DELETE FROM reserve WHERE id = ?', id))).catch(() => {}); }
@@ -335,7 +335,24 @@ const publicUser = u => ({
   av: u.avatar_v ?? null, title: u.title ?? null, test: testOn(u), admin: !!u.is_admin, nextPackIn: u.pack_stock >= PACK_MAX ? 0 : Math.max(0, u.pack_ts + PACK_EVERY - now()),
 });
 
-async function finishPack(env, ctx, user, drawn, spent = 0, fake = false) {
+/** Numéro d'ouverture envoyé par l'appli (un par paquet, gardé pour les nouveaux essais). */
+const ridOf = body => /^[a-z0-9]{8,32}$/i.test(body?.rid || '') ? String(body.rid) : '';
+/** Nouvel essai d'une ouverture dont la réponse s'est perdue : si elle avait abouti, on renvoie le même paquet ; si elle est encore en cours, l'appli patiente. null = rien de tel, on ouvre normalement. */
+async function replayOpen(env, user, body) {
+  const rid = ridOf(body); if (!rid || !(+body.retry > 0)) return null;
+  await ensureGameSchema(env);
+  const [r, busy] = await Promise.all([one(env, 'SELECT cards FROM open_log WHERE user_id = ? AND rid = ?', user.id, rid),
+    one(env, "SELECT 1 x FROM event_progress WHERE user_id = ? AND key LIKE ? AND n > ?", user.id, 'po:%:' + rid, Math.floor(now() / 1000) - 12)]);
+  if (!r) { if (busy) bad('Ouverture en cours…', 503); return null; }
+  const o = JSON.parse(r.cards), ids = [...new Set(o.ids)], ph = placeholders(ids.length);
+  const [rows, inv] = await Promise.all([cardRows(env, ids), all(env, `SELECT card_id, qty, fav FROM inventory WHERE user_id = ? AND card_id IN (${ph})`, user.id, ...ids)]);
+  const by = new Map(rows.map(c => [c.id, c])), own = new Map(inv.map(x => [x.card_id, x])), seen = new Set();
+  const cards = o.ids.filter(id => by.has(id)).map(id => { const isNew = !seen.has(id) && own.get(id)?.qty === o.ids.filter(x => x === id).length; seen.add(id); return { ...by.get(id), isNew, fav: own.get(id)?.fav ? 1 : 0 }; })
+    .sort((a, b) => RANK[b.rarity] - RANK[a.rarity] || b.shiny - a.shiny);
+  return { cards, god: !!o.god, ...(o.fake ? { fake: true } : {}) };
+}
+/** op = { key : marqueur de remboursement à effacer, rid : numéro d'ouverture }, dans la même transaction que les cartes : soit tout est écrit, soit rien. */
+async function finishPack(env, ctx, user, drawn, spent = 0, fake = false, op = {}) {
   await ensureGameSchema(env);                                              // tables du fil d'actualité créées si besoin avant l'écriture groupée
   // TOUT part en un seul aller-retour vers la base (une transaction) : lecture « déjà possédées », écritures, relecture des cartes et des favoris
   const ids = [...new Set(drawn.map(c => c.id))], ph = placeholders(ids.length);
@@ -349,6 +366,8 @@ async function finishPack(env, ctx, user, drawn, spent = 0, fake = false) {
     ...(god ? [st(env, 'INSERT INTO hits (username, title, shiny, ts) VALUES (?,?,?,?)', user.name, 'un GODPACK', 0, now())] : []),
     ...hitsOf.map(c => st(env, 'INSERT INTO hits (username, title, shiny, ts) VALUES (?,?,?,?)', user.name, c.title, c.shiny, now())),
     ...hitsOf.map(c => feed.postStmt(env, user.id, c.id)),   // chaque légendaire devient une publication du fil d'actualité
+    ...(op.key ? [st(env, 'DELETE FROM event_progress WHERE key = ? AND user_id = ?', op.key, user.id)] : []),
+    ...(op.rid ? [st(env, 'DELETE FROM open_log WHERE user_id = ? AND ts < ?', user.id, now() - 600000), st(env, 'INSERT INTO open_log (user_id, rid, cards, ts) VALUES (?,?,?,?)', user.id, op.rid, JSON.stringify({ ids: drawn.map(c => c.id), god, fake }), now())] : []),   // même numéro déjà enregistré (deux essais arrivés ensemble) : la base refuse tout, ce paquet-ci est rendu
     st(env, `SELECT * FROM cards WHERE id IN (${ph})`, ...ids),
     st(env, `SELECT card_id FROM favorites WHERE user_id = ? AND card_id IN (${ph})`, user.id, ...ids),
   ]);
@@ -402,9 +421,10 @@ let lastRefill = 0;
 async function maybeRefill(env, ctx) {
   if (now() - lastRefill < 120000) return;
   lastRefill = now();
+  // 4 cartes à la fois : chacune relit un gros fichier du catalogue ; la réserve vide n'est plus un problème (cartes déjà connues, voir knownCards), elle sert surtout à faire entrer de nouveaux articles
   // le remplissage coûte des dizaines d'appels (Wikipédia, photos, base) : pendant la visite d'un joueur il n'a lieu que si la réserve est vraiment dégarnie ; sinon la tâche planifiée s'en charge
   try { const have = Object.values(await reserveCounts(env)).reduce((t, r) => t + (+r.n || 0), 0); if (have >= RESERVE_LOW) return; } catch { return; }
-  ctx.waitUntil(refillReserve(env).catch(e => console.error('refillReserve', e)));
+  ctx.waitUntil(refillReserve(env, 4).catch(e => console.error('refillReserve', e)));
 }
 
 
@@ -731,14 +751,15 @@ async function gameBadges(env, uid) {
 const lastRepair = new Map();
 route('GET', '/api/me', async ({ env, ctx, user, req }) => {
   if (!user.is_admin && await isBanned(env, user.id)) return { ...publicUser(user), packs: 0, nextPackIn: 0, banned: true, banMsg: BAN_MSG };   // aucune génération de paquet, aucune tâche de fond
-  maybeRefill(env, ctx).catch(() => {});   // le remplissage de la réserve se fait ICI (requête légère) et non pendant une ouverture de paquet : il partageait ses 50 appels et pouvait la faire échouer
-  recordIpSoon(env, ctx, user.id, req);   // au plus une écriture par heure et par compte
+  const later = [];   // tâches de fond : lancées APRÈS les lectures du joueur (lancées avant, elles partaient dans le même appel à la base et l'écran attendait la plus lente)
+  later.push(() => maybeRefill(env, ctx).catch(() => {}));   // le remplissage de la réserve se fait ICI (requête légère) et non pendant une ouverture de paquet : il partageait ses 50 appels et pouvait la faire échouer
+  later.push(() => recordIpSoon(env, ctx, user.id, req));   // au plus une écriture par heure et par compte
   // toutes les 10 min seulement : le calcul relit toute la collection (milliers de lignes)
-  if (now() - (lastCheck.get(user.id) || 0) > 1200000) { lastCheck.set(user.id, now()); ctx.waitUntil(checkAchievements(env, ctx, user).catch(() => {})); }
+  if (now() - (lastCheck.get(user.id) || 0) > 1200000) { lastCheck.set(user.id, now()); later.push(() => ctx.waitUntil(checkAchievements(env, ctx, user).catch(() => {}))); }
   if (now() - (lastRepair.get(user.id) || 0) > 60000) { lastRepair.set(user.id, now()); if (lastRepair.size > 5000) lastRepair.clear(); await guard.repair(env, user.id).catch(() => {}); }   // ouverture interrompue : paquet (ou pièces) rendu dès que le joueur rouvre l'appli
   const u = await refreshPacks(env, user);
-  if (now() - (lastPrep.get(user.id) || 0) > 20000) { lastPrep.set(user.id, now()); ctx.waitUntil(prepareFor(env, ctx, u, u.pack_stock).catch(e => console.error('prepareFor', e))); }
-  if (now() - lastDailyWin >= (globalThis.__CACHE_MS ?? 30000)) { lastDailyWin = now(); ctx.waitUntil(settleDailyWinners(env, ctx).catch(() => {})); }   // au plus toutes les 30 s (et non à chaque ouverture de l'appli)
+  if (now() - (lastPrep.get(user.id) || 0) > 20000) { lastPrep.set(user.id, now()); later.push(() => ctx.waitUntil(prepareFor(env, ctx, u, u.pack_stock).catch(e => console.error('prepareFor', e)))); }
+  if (now() - lastDailyWin >= (globalThis.__CACHE_MS ?? 30000)) { lastDailyWin = now(); later.push(() => ctx.waitUntil(settleDailyWinners(env, ctx).catch(() => {}))); }   // au plus toutes les 30 s (et non à chaque ouverture de l'appli)
   if (!liftDone) { liftDone = true; ctx.waitUntil(sanctions.lift(env).catch(() => { liftDone = false; })); }   // opération unique : fin des sanctions de pièces
   if (!expedDone) { expedDone = true; ctx.waitUntil((async () => { await economy.capExpeditionsOnce(env); await economy.finishExpeditionsOnce(env, ctx); })().catch(() => { expedDone = false; })); }   // opération unique (la base se souvient qu'elle a eu lieu)
   const resetOn = env.RESET !== '0' && now() < RESET_AT;
@@ -757,6 +778,7 @@ route('GET', '/api/me', async ({ env, ctx, user, req }) => {
     noel.extrasOn(env, user).catch(() => false),
     noel.photoInfo(env, user).catch(() => null),                               // envoi de photo de Noël : ouvert ? où en est la photo du joueur ?                               // jeux, hotte, album, photos de Noël ouverts pour ce joueur
   ]);
+  for (const f of later) f();
   const ev = evRaw;
   if (frozen) ev.push({ id: 'freeze', kind: 'freeze', name: 'Gains suspendus', emoji: '⛔', end: frozen });
   if (resetOn) ev.push({ id: 'reset', kind: 'reset', name: 'Remise à zéro mercredi 14', emoji: '🔄', end: RESET_AT });
@@ -919,13 +941,15 @@ route('POST', '/api/clientlog', async ({ user, body }) => {
   logEvent({ level: 'warn', kind: 'client', user: user.name, route: String(body.where || '').slice(0, 60), status: Math.floor(+body.status) || 0, ms: 0, ...(user.is_admin ? { max: 2500 } : {}), detail: String(body.msg || '').slice(0, user.is_admin ? 2500 : 400) });   // administrateur : rapports du chrono, plus longs
   return { ok: true };
 });
-route('POST', '/api/packs/open', async ({ env, ctx, user, origin }) => {
+route('POST', '/api/packs/open', async ({ env, ctx, user, origin, body }) => {
+  const again = await replayOpen(env, user, body); if (again) return again;
+  const rid = ridOf(body);
   const u = await refreshPacks(env, user);
   let guardKey = null;
   if (!testOn(u)) {                                      // mode test : paquets illimités
     if (u.pack_stock < 1) bad('Plus de booster disponible, patiente un peu !');
     const wasFull = u.pack_stock >= PACK_MAX;
-    const t = await guard.take(env, u.id, st(env, 'UPDATE users SET pack_stock = pack_stock - 1, pack_ts = CASE WHEN ? = 1 THEN ? ELSE pack_ts END WHERE id = ? AND pack_stock >= 1', wasFull ? 1 : 0, now(), u.id), 'o');   // paquet pris + marqueur de remboursement, dans une seule transaction
+    const t = await guard.take(env, u.id, st(env, 'UPDATE users SET pack_stock = pack_stock - 1, pack_ts = CASE WHEN ? = 1 THEN ? ELSE pack_ts END WHERE id = ? AND pack_stock >= 1', wasFull ? 1 : 0, now(), u.id), 'o', '', rid);   // paquet pris + marqueur de remboursement, dans une seule transaction
     if (!t.ok) bad('Plus de booster disponible, patiente un peu !');
     guardKey = t.key;
   }
@@ -936,9 +960,7 @@ route('POST', '/api/packs/open', async ({ env, ctx, user, origin }) => {
     drawn = (!fake && !evm.direct && await takePrepared(env, u.id, weightKey(u))) || await drawCards(env, origin, PACK_SIZE, userWeights(u), null, evm, u.id);
     // la préparation du paquet suivant ne se fait PLUS ici : le plan gratuit compte tout le travail de la requête (même après la réponse) dans sa limite de calcul, et l'ouverture était coupée (« Worker exceeded resource limits »).
     // Elle se fait dans la requête séparée /api/packs/next, que l'appli envoie juste après l'ouverture.
-    const out = await finishPack(env, ctx, user, drawn, 0, fake);
-    if (guardKey) await guard.release(env, u.id, guardKey);   // ouverture terminée : plus rien à rembourser
-    return out;
+    return await finishPack(env, ctx, user, drawn, 0, fake, { key: guardKey, rid });   // efface aussi le marqueur : plus rien à rembourser
   } catch (e) {                                            // échec après avoir pris le paquet : on le rend (jamais de paquet perdu), l'appli peut réessayer ; si ce remboursement échoue aussi, le marqueur le fera plus tard
     if (guardKey) await guard.refund(env, u.id, guardKey);
     if (forced) await putForced(env, u.id, forced).catch(() => {});   // le paquet n'a pas été ouvert : la carte garantie reste pour le suivant
@@ -962,8 +984,10 @@ const fakeGod = async (env, user) => {
   return Math.random() < CFG.FAKE_GOD_CHANCE;
 };
 const FAKE_NEXT = ['fourniseur2caca'];
-route('POST', '/api/packs/buy', async ({ env, ctx, user, origin }) => {
-  const paid = await guard.take(env, user.id, st(env, 'UPDATE users SET coins = coins - ? WHERE id = ? AND coins >= ?', CFG.PACK_PRICE, user.id, CFG.PACK_PRICE), 'b', String(CFG.PACK_PRICE));
+route('POST', '/api/packs/buy', async ({ env, ctx, user, origin, body }) => {
+  const again = await replayOpen(env, user, body); if (again) return again;
+  const rid = ridOf(body);
+  const paid = await guard.take(env, user.id, st(env, 'UPDATE users SET coins = coins - ? WHERE id = ? AND coins >= ?', CFG.PACK_PRICE, user.id, CFG.PACK_PRICE), 'b', String(CFG.PACK_PRICE), rid);
   if (!paid.ok) bad(`Pas assez de pièces (${CFG.PACK_PRICE} requises)`);
   const guardKey = paid.key;
   let drawn = null, forced = null;
@@ -971,9 +995,7 @@ route('POST', '/api/packs/buy', async ({ env, ctx, user, origin }) => {
     const fake = await fakeGod(env, user), evm = fake ? { allCommon: true } : await events.drawMods(env, origin, user.id);
     if (!fake && (forced = await takeForced(env, user.id))) { evm.forced = forced; evm.direct = true; }
     drawn = (!fake && !evm.direct && await takePrepared(env, user.id, weightKey(user))) || await drawCards(env, origin, PACK_SIZE, userWeights(user), null, evm, user.id);
-    const out = await finishPack(env, ctx, user, drawn, CFG.PACK_PRICE, fake);
-    await guard.release(env, user.id, guardKey);
-    return out;
+    return await finishPack(env, ctx, user, drawn, CFG.PACK_PRICE, fake, { key: guardKey, rid });
   } catch (e) {                                            // échec après paiement : les pièces sont rendues (par le marqueur si ce remboursement-ci échoue)
     await guard.refund(env, user.id, guardKey);
     if (forced) await putForced(env, user.id, forced).catch(() => {});
@@ -1035,15 +1057,16 @@ route('GET', '/api/album/page', async ({ env, user, query }) => {
   return { cards, next: more ? cols.map(c => page.at(-1)[c === 'card_id' ? 'card_id' : c]) : null };
 });
 const statsCache = new Map();         // userId -> { t, v } : relire toute la collection coûte cher, on garde le résultat 60 s (vidé par les ventes)
-let rarityAvgCache = { t: 0, v: null };
-route('GET', '/api/album/stats', async ({ env, user, origin }) => {
+/** Prix de vente moyen par rareté (identique pour tous) : recalculé au plus toutes les 6 h, en arrière-plan. */
+const rarityAvgOf = (env, ctx) => keep(env, ctx, 'rarity_avg', 6 * 3600000, async () => Object.fromEntries((await all(env, 'SELECT c.rarity, CAST(ROUND(AVG(s.price)) AS INTEGER) p, COUNT(*) n FROM sales s JOIN cards c ON c.id = s.card_id GROUP BY c.rarity')).map(r => [r.rarity, { avg: r.p, n: r.n }])));
+route('GET', '/api/album/stats', async ({ env, ctx, user, origin }) => {
   const hit = statsCache.get(user.id);
   if (hit && now() - hit.t < 120000) return hit.v;
   const [agg, meta] = await Promise.all([
     all(env, 'SELECT rar, sh, COUNT(*) u, SUM(qty) q, SUM(CASE WHEN qty > 1 THEN qty - 1 ELSE 0 END) d FROM inventory WHERE user_id = ? GROUP BY rar, sh', user.id),
     getMeta(env, origin),
   ]);
-  if (now() - rarityAvgCache.t > 600000) rarityAvgCache = { t: now(), v: Object.fromEntries((await all(env, 'SELECT c.rarity, CAST(ROUND(AVG(s.price)) AS INTEGER) p, COUNT(*) n FROM sales s JOIN cards c ON c.id = s.card_id GROUP BY c.rarity')).map(r => [r.rarity, { avg: r.p, n: r.n }])) };
+  const rarityAvg = await rarityAvgOf(env, ctx) ?? {};
   const have = Object.fromEntries(RARITIES.map(r => [r, 0]));
   let uniques = 0, copies = 0, dupes = 0, worth = 0;
   const tiers = RARITIES.map(r => ({ r, n: 0, price: 0 }));
@@ -1052,11 +1075,11 @@ route('GET', '/api/album/stats', async ({ env, user, origin }) => {
     if (!x.sh) have[rar] += x.u;
     for (let k = x.rar; k < RARITIES.length; k++) { tiers[k].n += x.d; tiers[k].price += x.d * SELL[rar]; }
   }
-  const v = { uniques, copies, dupes, worth, have, tiers, total: Object.fromEntries(RARITIES.map(r => [r, meta.ranges[r][1] - meta.ranges[r][0]])), rarityAvg: rarityAvgCache.v };
+  const v = { uniques, copies, dupes, worth, have, tiers, total: Object.fromEntries(RARITIES.map(r => [r, meta.ranges[r][1] - meta.ranges[r][0]])), rarityAvg };
   statsCache.set(user.id, { t: now(), v });
   return v;
 });
-route('GET', '/api/album', async ({ env, user, origin, query }) => {
+route('GET', '/api/album', async ({ env, ctx, user, origin, query }) => {
   if (query.get('lite')) {                                          // version allégée (choix du deck) : pas de description, pas de prix moyen
     await ensureGameSchema(env);
     return { cards: (await all(env, `SELECT c.id, c.title, c.rarity, c.atk, c.def, c.image, c.shiny, c.views, i.qty, i.acquired, i.card_id ord, i.lvl FROM inventory i JOIN cards c ON c.id = i.card_id WHERE i.user_id = ?`, user.id)).map(c => boosted(c, RANK[c.rarity], c.lvl)) };
@@ -1065,8 +1088,7 @@ route('GET', '/api/album', async ({ env, user, origin, query }) => {
   const cards = await all(env, `SELECT c.*, i.qty, i.acquired, i.card_id AS ord, ${AVG} AS avg_price, (SELECT 1 FROM favorites f WHERE f.user_id = i.user_id AND f.card_id = i.card_id) AS fav FROM inventory i JOIN cards c ON c.id = i.card_id WHERE i.user_id = ?
     ORDER BY ${caseSql('c.rarity', Object.fromEntries(RARITIES.map(r => [r, RARITIES.length - 1 - RANK[r]])))}, c.shiny DESC, c.views DESC`, user.id);
   const total = Object.fromEntries(RARITIES.map(r => [r, meta.ranges[r][1] - meta.ranges[r][0]]));
-  const rarityAvg = Object.fromEntries((await all(env, 'SELECT c.rarity, CAST(ROUND(AVG(s.price)) AS INTEGER) p, COUNT(*) n FROM sales s JOIN cards c ON c.id = s.card_id GROUP BY c.rarity'))
-    .map(r => [r.rarity, { avg: r.p, n: r.n }]));
+  const rarityAvg = await rarityAvgOf(env, ctx) ?? {};
   return { cards, total, rarityAvg };
 });
 
@@ -1092,6 +1114,7 @@ async function themeAsked(env, origin, id) {
   return theme;
 }
 route('POST', '/api/themepacks/buy', async ({ env, ctx, user, body, origin }) => {
+  const again = await replayOpen(env, user, body); if (again) return again;
   const theme = await themeAsked(env, origin, body.theme);
   const evm = await events.drawMods(env, origin), price = evm.themePrice ?? CFG.THEME_PACK_PRICE;
   await ensureGameSchema(env);
@@ -1103,7 +1126,11 @@ route('POST', '/api/themepacks/buy', async ({ env, ctx, user, body, origin }) =>
   let drawn;
   try { drawn = await drawCards(env, origin, PACK_SIZE, userWeights(user), theme, evm, user.id); }
   catch (e) { await run(env, 'UPDATE users SET coins = coins + ? WHERE id = ?', price, user.id); await release(); throw e; }   // tirage impossible : remboursé
-  return finishPack(env, ctx, { ...user, coins: user.coins - price }, drawn, price);
+  try { return await finishPack(env, ctx, { ...user, coins: user.coins - price }, drawn, price, false, { rid: ridOf(body) }); }
+  catch (e) {   // refus net de la base (rien n'a été écrit) : remboursé ; coupure réseau : on ne sait pas, donc pas de remboursement à l'aveugle
+    if (e.status || e.code) { await run(env, 'UPDATE users SET coins = coins + ? WHERE id = ?', price, user.id).catch(() => {}); await release(); await releaseLegends(env, drawn).catch(() => {}); }
+    throw e;
+  }
 });
 
 // ---------- paris sur les combats en cours (les paris et les combats vivent dans le Durable Object) ----------
@@ -1941,12 +1968,14 @@ route('POST', '/api/admin/maintenance', admin(async ({ env, body }) => {
   else await run(env, "DELETE FROM settings WHERE key = 'maintenance_off'");
   mnt.t = 0; return { ok: true, off: !!body.off };
 }));
-route('GET', '/api/admin/overview', admin(async ({ env }) => {
+/** Taille d'une table selon les statistiques de PostgreSQL (instantané, à 1 % près environ) ; petite table jamais analysée : vrai compte. */
+const roughCount = async (env, table) => { const n = +(await one(env, 'SELECT reltuples::bigint n FROM pg_class WHERE oid = ?::regclass', table))?.n; return n > 10000 ? n : +(await one(env, `SELECT COUNT(*) n FROM ${table}`)).n; };
+route('GET', '/api/admin/overview', admin(async ({ env, ctx }) => {
   const day = new Date(); day.setUTCHours(0, 0, 0, 0);
   const n = async (sql, ...p) => (await one(env, sql, ...p)).n;
   const [users, bots, cards, owned, auctions, packs, coins, subs, quizzes, aiToday, reserve, bids] = await Promise.all([
-    n('SELECT COUNT(*) n FROM users WHERE is_bot = 0'), n('SELECT COUNT(*) n FROM users WHERE is_bot = 1'), n('SELECT COUNT(*) n FROM cards'),
-    n('SELECT COALESCE(SUM(qty),0) n FROM inventory'), n("SELECT COUNT(*) n FROM auctions WHERE status = 'open'").catch(() => 0), n('SELECT COALESCE(SUM(packs_opened),0) n FROM users'),
+    n('SELECT COUNT(*) n FROM users WHERE is_bot = 0'), n('SELECT COUNT(*) n FROM users WHERE is_bot = 1'), roughCount(env, 'cards'),
+    keep(env, ctx, 'owned', 6 * 3600000, () => n('SELECT COALESCE(SUM(qty),0) n FROM inventory'), false).then(v => v ?? roughCount(env, 'inventory')), n("SELECT COUNT(*) n FROM auctions WHERE status = 'open'").catch(() => 0), n('SELECT COALESCE(SUM(packs_opened),0) n FROM users'),
     n('SELECT COALESCE(SUM(coins),0) n FROM users WHERE is_bot = 0'), n('SELECT COUNT(*) n FROM push_subs'), n('SELECT COUNT(*) n FROM quizzes'),
     n('SELECT COUNT(*) n FROM quizzes WHERE ts >= ?', day.getTime()), n('SELECT COUNT(*) n FROM reserve'), n('SELECT COUNT(*) n FROM bids'),
   ]);
