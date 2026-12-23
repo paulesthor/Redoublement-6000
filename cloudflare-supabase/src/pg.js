@@ -126,15 +126,11 @@ export function extendEnv(env, extra) {
   for (const k of Object.getOwnPropertyNames(env)) { try { out[k] = env[k]; } catch { /* propriété illisible : ignorée */ } }
   return Object.assign(out, extra);
 }
-const cache = new WeakMap();
-/** env avec env.DB branché sur Supabase (si env.DB n'existe pas déjà : les tests fournissent le leur). */
+/** env avec env.DB branché sur Supabase (si env.DB n'existe pas déjà : les tests fournissent le leur).
+ *  Un env.DB NEUF à chaque requête, jamais gardé en mémoire : sa file de lectures contient un minuteur et des promesses, que Cloudflare interdit de partager entre deux requêtes.
+ *  (Partagée, une requête attendait le minuteur d'une autre et était coupée : « your Worker's code had hung », page d'erreur 500 immédiate.) */
 export function withDb(env) {
   if (env.DB) return env;
-  let w = cache.get(env);
-  if (!w) {
-    if (!env.SUPABASE_URL || !env.SUPABASE_KEY) throw new Error('Secrets SUPABASE_URL et SUPABASE_KEY manquants');
-    w = extendEnv(env, { DB: pgDB(supabaseTransport(env.SUPABASE_URL, env.SUPABASE_KEY)) });
-    cache.set(env, w);
-  }
-  return w;
+  if (!env.SUPABASE_URL || !env.SUPABASE_KEY) throw new Error('Secrets SUPABASE_URL et SUPABASE_KEY manquants');
+  return extendEnv(env, { DB: pgDB(supabaseTransport(env.SUPABASE_URL, env.SUPABASE_KEY)) });
 }
