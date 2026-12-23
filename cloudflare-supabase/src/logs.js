@@ -5,8 +5,9 @@ let lastFlush = 0, ready = false;
 export const RETENTION_DAYS = 14;
 
 /** niveau : 'info' (action) | 'warn' (refus, lenteur) | 'error' (plantage, base injoignable) ; kind : action, refus, lent, erreur, base, cron, admin… */
-export function logEvent({ level = 'info', kind = 'action', user = null, route = '', status = 0, ms = 0, detail = '' }) {
-  buf.push({ ts: Date.now(), level, kind, usr: user, route, status, ms: Math.round(ms), detail: String(detail ?? '').slice(0, 400) });
+// Le mot SQL « RETURNING » est remplacé : la fonction q() de la base le cherche dans le texte de la requête, et une seule ligne qui le contient bloquerait tout le journal.
+export function logEvent({ level = 'info', kind = 'action', user = null, route = '', status = 0, ms = 0, detail = '', max = 400 }) {
+  buf.push({ ts: Date.now(), level, kind, usr: user, route, status, ms: Math.round(ms), detail: String(detail ?? '').replace(/returning/gi, 'RETOUR').slice(0, max) });
   if (buf.length > 300) buf.shift();
 }
 
@@ -55,7 +56,7 @@ export async function pruneLogs(env) {
 export async function exportLogs(env, { hours = 24, all = false, version = '' } = {}) {
   await ensure(env);
   const h = Math.min(14 * 24, Math.max(1, Math.floor(hours) || 24)), cut = Date.now() - h * 3600000;
-  const cond = all ? 'ts > ?' : "ts > ? AND (level <> 'info' OR kind IN ('client', 'cron'))";
+  const cond = all ? 'ts > ?' : "ts > ? AND (level <> 'info' OR kind IN ('client', 'cron', 'chrono'))";
   const [rows, sum, kinds] = await Promise.all([
     env.DB.prepare(`SELECT ts, level, kind, usr, route, status, ms, detail FROM logs WHERE ${cond} ORDER BY id DESC LIMIT 2500`).bind(cut).all(),
     env.DB.prepare(`SELECT route, status, kind, count(*)::int n, max(ms)::int ms_max, round(avg(ms))::int ms_moy FROM logs WHERE ${cond} GROUP BY route, status, kind ORDER BY n DESC LIMIT 40`).bind(cut).all(),

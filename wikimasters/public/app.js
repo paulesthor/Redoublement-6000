@@ -19,7 +19,7 @@ const store = {
     document.cookie = 'wm_token=; max-age=0; path=/';
   },
 };
-const BUILD = '11.29';   // numéro de build de l'interface (affiché en bas du profil)
+const BUILD = '11.30';   // numéro de build de l'interface (affiché en bas du profil)
 // journal discret (40 derniers évènements) : sert à comprendre un écran blanc ou un rechargement ; visible en touchant 5 fois la ligne « Build » du profil
 const LOADED = new Date();
 const hms = d => d.toLocaleTimeString('fr-FR');
@@ -58,12 +58,50 @@ async function api(path, body) {
   }
   return fetchJson(path).then(r => r.j);
 }
+// ---------- chrono (compte Clodo033 seulement) ----------
+// Mesure ce que le joueur VOIT : du clic à la première réaction à l'écran, puis à l'affichage complet (requêtes et images comprises). Envoyé par paquets au journal, après coup, pour ne pas ralentir ce qu'on mesure.
+const chronoMe = () => !!me?.admin && /^clodo033$/i.test(me.name), NET = [], IMGS = [], CLOG = [];
+let netBusy = 0, clickRun = null, clogTimer = null;
+function chronoSend() { clearTimeout(clogTimer); clogTimer = null; if (CLOG.length) report('chrono écran', '', CLOG.splice(0).join(' ‖ ')); }
+function chronoAdd(line) { CLOG.push(line); if (CLOG.length >= 5) chronoSend(); else if (!clogTimer) clogTimer = setTimeout(chronoSend, 5000); }
+const chronoNet = t0 => { const net = NET.filter(x => x.t >= t0).sort((a, b) => b.ms - a.ms); return `${net.length} requête(s)` + net.slice(0, 4).map(x => ` | ${x.path.slice(0, 40)} ${x.ms} ms ${x.ko} Ko (+${x.t - t0})`).join(''); };
+/** Écran dessiné sans clic (démarrage, rafraîchissement automatique) : les autres sont mesurés par le chrono de clic. */
+function chronoTab(name, t0, fine) {
+  if (!chronoMe() || clickRun) return;
+  const total = Date.now() - t0;
+  if (total >= 100 || NET.some(x => x.t >= t0)) chronoAdd(`écran ${name} : ${total} ms${fine ? '' : ' (échec)'} · ${chronoNet(t0)}`);
+}
+try { new PerformanceObserver(l => { if (!chronoMe()) return; for (const e of l.getEntries()) if (/^(img|css|image)$/.test(e.initiatorType)) IMGS.push({ from: performance.timeOrigin + e.startTime, to: performance.timeOrigin + e.responseEnd }); IMGS.splice(0, IMGS.length - 200); }).observe({ type: 'resource' }); } catch { /* navigateur ancien */ }
+document.addEventListener('visibilitychange', () => { if (document.hidden) chronoSend(); });
+document.addEventListener('click', e => {
+  if (!chronoMe()) return;
+  const el = e.target.closest?.('button, a, [data-nugo], [data-tab], [data-id], .card') || e.target;
+  clickRun?.end();                                                              // nouveau clic : le précédent est clos
+  const t0 = Date.now(), from = tab, label = (el.id ? '#' + el.id : el.getAttribute?.('aria-label') || String(el.innerText || el.className || el.tagName)).replace(/\s+/g, ' ').trim().slice(0, 28);
+  let first = 0, last = 0;
+  const mo = new MutationObserver(ms => {
+    if (!ms.some(m => m.type === 'attributes' ? m.target.id === 'modal' : [...m.addedNodes].some(n => n.nodeType === 1))) return;   // un compte à rebours qui change de texte n'est pas une réaction au clic
+    last = Date.now(); if (!first) requestAnimationFrame(() => { first ||= Date.now(); });
+  });
+  mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  const run = { end(cut = true) {
+    if (clickRun !== run) return; clickRun = null; mo.disconnect(); clearInterval(iv);
+    const net = NET.some(x => x.t >= t0); if (!last && !net) return;             // clic sans effet visible
+    const im = IMGS.filter(x => x.from >= t0), done = last ? Math.max(last, first) - t0 : 0;
+    chronoAdd(`clic « ${label} » ${from}${tab !== from ? '→' + tab : ''} : réaction ${first ? first - t0 : '?'} ms · affiché ${done} ms${cut ? ' (interrompu)' : ''}${im.length ? ` · ${im.length} image(s), dernière à ${Math.round(Math.max(...im.map(x => x.to)) - t0)} ms` : ''} · ${chronoNet(t0)}`);
+  } };
+  clickRun = run;
+  const iv = setInterval(() => { const n = Date.now(); if (n - t0 > 12000) run.end(); else if (!netBusy && n - Math.max(last, t0) > 600) run.end(false); }, 100);   // fini = plus de requête et plus rien de nouveau à l'écran depuis 0,6 s
+}, true);
 async function fetchJson(path, body) {
+  const tq = Date.now(); netBusy++;
+  try {
   const r = await fetch('/api' + path, {
     method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
     body: body ? JSON.stringify(body) : undefined,
   });
   const raw = await r.text();
+  if (chronoMe()) { NET.push({ path, t: tq, ms: Date.now() - tq, ko: Math.round(raw.length / 1024) }); if (NET.length > 60) NET.shift(); }
   let j = {}; try { j = JSON.parse(raw); } catch { /* réponse vide */ }
   if (r.status === 401 && token) logout();
   if (r.status === 503 && /Maintenance/.test(j.error || '')) maintenanceScreen();
@@ -73,6 +111,7 @@ async function fetchJson(path, body) {
   if (quotaBar && Date.now() - quotaAt > 8000) hideQuota();   // la base répond à nouveau (on laisse 8 s après la dernière erreur pour ne pas clignoter)
   if (!body && SWR.test(path)) gcache.set(path, { t: Date.now(), raw });
   return { j, raw };
+  } finally { netBusy--; }
 }
 // ---------- limite gratuite de la base atteinte ----------
 let quotaBar = null, quotaTimer = null, quotaAt = 0;
@@ -1349,7 +1388,7 @@ async function adminStats(box, day) {
   $('#st-days').onclick = e => { const b = e.target.closest('[data-day]'); if (b) adminStats(box, b.dataset.day).catch(x => toast(x.message)); };
   $('#st-sort').onclick = e => { const b = e.target.closest('[data-s]'); if (b) { statsSort = b.dataset.s; adminStats(box, d.day).catch(x => toast(x.message)); } };
 }
-const LOGF = { '': ['Tout', ''], error: ['Erreurs', 'level=error'], warn: ['Alertes', 'level=warn'], action: ['Actions', 'kind=action'], admin: ['Admin', 'kind=admin'], cron: ['Tâche planifiée', 'kind=cron'], client: ['Rapports de l\'appli', 'kind=client'] };
+const LOGF = { '': ['Tout', ''], error: ['Erreurs', 'level=error'], warn: ['Alertes', 'level=warn'], action: ['Actions', 'kind=action'], admin: ['Admin', 'kind=admin'], cron: ['Tâche planifiée', 'kind=cron'], client: ['Rapports de l\'appli', 'kind=client'], chrono: ['Chrono', 'kind=chrono'] };
 let logFilter = '', logQuery = '';
 /** Exporte le journal en fichier texte : feuille de partage sur téléphone (Fichiers, Messages, Mail…), sinon téléchargement ; en dernier recours, copie dans le presse-papiers. */
 async function exportLogsFile(all) {
@@ -1690,7 +1729,8 @@ const render = safe(async () => {
   const prevKey = lastRenderKey; lastRenderKey = key;
   if (tab === 'duel' && game) return renderGame();
   const v = $('#view'), sk = setTimeout(() => { v.innerHTML = SKELETON; }, key === prevKey && tab === 'duel' && duelMode === 'live' ? 1e9 : 140);   // squelette si les données tardent
-  try { await views[tab](v); } finally { clearTimeout(sk); }
+  const tr = Date.now(), name = tab; let fine = false;
+  try { await views[tab](v); fine = true; } finally { clearTimeout(sk); chronoTab(name, tr, fine); }
   labelTables($('#view'));
   const down = () => window.scrollTo(0, document.documentElement.scrollHeight);
   if (tab === 'chat') { down(); requestAnimationFrame(down); setTimeout(down, 120); setTimeout(down, 400); }   // une conversation s'ouvre sur le dernier message
@@ -2192,23 +2232,26 @@ async function tenFlow(path, body, again) {
   if (ussrOn()) await loadUssr().catch(() => {});
   // dix requêtes normales à la suite (une seule requête pour dix paquets dépasserait les limites du serveur) ; si l'une échoue en route, on montre ce qui a été ouvert
   const packsPromise = (async () => {
-    const out = [];
+    const out = [], t0 = Date.now(), times = [];                                     // chrono (compte administrateur seulement) : attente réelle vue du téléphone, paquet par paquet
+    const chrono = () => { if (chronoMe()) report('chrono x10', '', `total ${((Date.now() - t0) / 1000).toFixed(1)} s · ${out.length} paquets · par paquet : ${times.join(' / ')}`); };
     for (let i = 0; i < 10; i++) {
-      let r, err;
+      const ti = Date.now(); let r, err, n = 0;
       for (let t = 0; t < 6 && !r; t++) {                                           // coupure réseau passagère (iPhone) ou serveur surchargé : jusqu'à 5 nouveaux essais espacés (environ 25 s au total)
-        try { r = await api(path, body || {}); }
+        try { n++; r = await api(path, body || {}); }
         catch (e) {
           err = e; jlog(`×10 : paquet ${i + 1}, essai ${t + 1} raté (${String(e.message).slice(0, 60)})`); report('x10 ' + path, e, `paquet ${i + 1}/10, essai ${t + 1}`);
           if (e.status && e.status < 500 && e.status !== 429) break;               // refus normal du serveur (pas assez de pièces, plus de paquet, sanction…) : inutile de réessayer
           await new Promise(res => setTimeout(res, 500 * (t + 1) ** 2));
         }
       }
+      times.push(`${((Date.now() - ti) / 1000).toFixed(1)} s${n > 1 ? ` (${n} essais)` : ''}`);
       if (!r) {
-        if (!out.length) throw err; toast(`${out.length} paquet${out.length > 1 ? 's' : ''} sur 10 ouvert${out.length > 1 ? 's' : ''} (${err?.message || 'erreur serveur'}). Les ${10 - out.length} autres sont toujours dans ton stock.`); break;
+        if (!out.length) { chrono(); throw err; } toast(`${out.length} paquet${out.length > 1 ? 's' : ''} sur 10 ouvert${out.length > 1 ? 's' : ''} (${err?.message || 'erreur serveur'}). Les ${10 - out.length} autres sont toujours dans ton stock.`); break;
       }
       r.cards.god = !!r.god; r.cards.fake = !!r.fake; out.push(r.cards); lastPack = r;
       if (i === 0) schedulePrefetch();
     }
+    chrono();
     refreshMe().catch(() => {});
     return out;
   })();

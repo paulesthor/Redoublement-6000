@@ -19,6 +19,7 @@ import { uniqueOn, claimLegend, releaseLegends, refreshUnique } from './unique.j
 import { installSanctions, SANCTION_MSG, handicapOf } from './sanctions.js';
 import { EVENT_ALBUMS } from './events-data.js';
 import { logEvent, flushLogs, readLogs, pruneLogs, exportLogs } from './logs.js';
+import { chronoOn, chronoEnv, chronoText } from './chrono.js';
 import { isBanned, bannedIds, forgetBans, BAN_MSG } from './ban.js';
 import { maintenance } from './maint.js';
 import { pvStart, pvStop } from './pvcache.js';
@@ -915,7 +916,7 @@ route('GET', '/api/config', async ({ env, origin }) => {
 route('POST', '/api/me/test-mode', async () => bad('Le mode test a été retiré', 403));
 /** Rapport d'incident envoyé par l'appli (ex. un ×10 interrompu) : va dans le journal pour qu'on voie le vrai message d'erreur côté joueur. */
 route('POST', '/api/clientlog', async ({ user, body }) => {
-  logEvent({ level: 'warn', kind: 'client', user: user.name, route: String(body.where || '').slice(0, 60), status: Math.floor(+body.status) || 0, ms: 0, detail: String(body.msg || '').slice(0, 400) });
+  logEvent({ level: 'warn', kind: 'client', user: user.name, route: String(body.where || '').slice(0, 60), status: Math.floor(+body.status) || 0, ms: 0, ...(user.is_admin ? { max: 2500 } : {}), detail: String(body.msg || '').slice(0, user.is_admin ? 2500 : 400) });   // administrateur : rapports du chrono, plus longs
   return { ok: true };
 });
 route('POST', '/api/packs/open', async ({ env, ctx, user, origin }) => {
@@ -2278,7 +2279,7 @@ async function api(req, env0, ctx, url) {
   const t0 = Date.now();
   const r = routes.find(r => r.method === req.method && r.re.test(url.pathname));
   const label = r?.label ?? `${req.method} ${url.pathname.slice(0, 60)}`;
-  let env = meter(env0, 'R:' + label), user = null, status = 200, err = null, body = {}, out;
+  let env = meter(env0, 'R:' + label), user = null, status = 200, err = null, body = {}, out, ch = null;
   try {
     if (!r) bad('Route inconnue', 404);
     if (/^\/api\/admin\/(users|give|drop|cards|take-card)$/.test(url.pathname)) bad('Fonction retirée : plus aucun réglage des joueurs (pièces, paquets, cartes, taux) depuis l\'administration', 403);
@@ -2286,7 +2287,8 @@ async function api(req, env0, ctx, url) {
     if (r.auth) {
       user = await userFromToken(env, (req.headers.get('authorization') || '').replace('Bearer ', ''));
       if (!user) bad('Non connecté', 401);
-      env = meter(env0, 'R:' + label, 'U:' + user.name);
+      if (chronoOn(user, label)) ch = { t0, steps: [], auth: Date.now() - t0 };
+      env = meter(ch ? chronoEnv(env0, ch) : env0, 'R:' + label, 'U:' + user.name);
     }
     if (r.auth && req.method === 'POST' && !user.is_admin && PACK_LOCK_ROUTES.test(url.pathname)) { const lock = await packLockMsg(env); if (lock) { status = 503; return json({ error: lock, packLock: true }, 503); } }   // maintenance volontaire de la base
     if (r.auth && !user.is_admin && !BAN_OK.test(url.pathname) && await isBanned(env, user.id)) { status = 403; return json({ error: BAN_MSG, banned: true }, 403); }   // compte suspendu : rien n'est permis
@@ -2315,6 +2317,7 @@ async function api(req, env0, ctx, url) {
     else if (status >= 400) logEvent({ ...base, level: 'warn', kind: 'refus', detail: err?.message });
     else if (ms > 1500) logEvent({ ...base, level: 'warn', kind: 'lent', detail: `${ms} ms` });
     else if (req.method === 'POST' && !QUIET.test(label)) logEvent({ ...base, level: 'info', kind: /\/api\/admin\//.test(label) ? 'admin' : 'action', detail: actionDetail(r, body, out) });
+    if (ch) logEvent({ ...base, kind: 'chrono', detail: chronoText(ch, ms), max: 1200 });
     flushSoon(env0, ctx);
   }
 }
