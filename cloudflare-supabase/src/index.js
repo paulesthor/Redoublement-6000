@@ -2399,6 +2399,15 @@ export default {
       await flushAll(withDb(env0));
     })();
   },
-  async fetch(req, env, ctx) { return secure(await handle(req, env, ctx)); },
+  async fetch(req, env, ctx) {
+    try { return secure(await handle(req, env, ctx)); }
+    catch (e) {   // erreur échappée de partout : on note l'adresse (sans le « ? », qui peut contenir un jeton de connexion) et le message, au lieu d'une page d'erreur muette
+      let path = '?'; try { path = new URL(req.url).pathname.slice(0, 80); } catch { /* adresse illisible */ }
+      console.error('erreur échappée', req.method, path, e);
+      logEvent({ level: 'error', kind: 'erreur', route: `${req.method} ${path}`, status: 500, detail: `échappée : ${e?.message || e}` });
+      try { flushSoon(withDb(env), ctx); } catch { /* base non configurée : reste le journal de Cloudflare */ }
+      return json({ error: 'Erreur serveur' }, 500);
+    }
+  },
 };
 export { pickRarity, userWeights, wishRoll, WISH_CHANCE, botRef, botValue, botCap, botPrice };   // exportés pour les tests
