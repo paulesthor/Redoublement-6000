@@ -12,7 +12,7 @@ const [alice, bob] = (await q("SELECT id FROM users WHERE name IN ('Alice','Bob'
 // des légendaires sortent des paquets : une publication chacune, au nom du joueur qui les a tirées
 CFG.DROP.legendary = 3000; await q('UPDATE users SET pack_stock = 12, coins = 10000');
 for (let i = 0; i < 4; i++) { await call(A, 'POST', '/api/packs/open', {}); await call(B, 'POST', '/api/packs/buy', {}); } await settle();
-const legs = await q("SELECT i.user_id, COUNT(*) n FROM inventory i WHERE i.rar = 5 GROUP BY i.user_id"), total = legs.reduce((t, x) => t + +x.n, 0);
+const legs = await q("SELECT i.user_id, SUM(i.qty) n FROM inventory i WHERE i.rar = 5 GROUP BY i.user_id"), total = legs.reduce((t, x) => t + +x.n, 0);
 const posts = await q('SELECT user_id, COUNT(*) n FROM feed_posts GROUP BY user_id');
 ok('une publication par légendaire tirée', total > 0 && posts.reduce((t, x) => t + +x.n, 0) === total, J([legs, posts]));
 [s, r] = await call(C, 'GET', '/api/feed'); const p0 = r.posts[0];
