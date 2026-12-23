@@ -91,6 +91,17 @@ async function reserveCounts(env) {
   if (now() - reserveCountsCache.t > 300000) { reserveCountsCache.v = Object.fromEntries((await all(env, 'SELECT rarity, COUNT(*) n, MIN(id) lo, MAX(id) hi FROM reserve GROUP BY rarity')).map(r => [r.rarity, r])); reserveCountsCache.t = now(); }
   return reserveCountsCache.v;
 }
+/** Cartes déjà connues (texte récupéré), au hasard, une par emplacement demandé [[indice, rareté]…] : de préférence des cartes que le joueur n'a pas. Un seul appel à la base ; emplacement absent du résultat = rien trouvé. */
+async function knownCards(env, slots, not, uid = null) {
+  const out = new Map(), seen = new Set(not);
+  try {
+    const pick = (cmp, dir, r, from) => `(SELECT id, title, views FROM cards c WHERE rarity = '${r}' AND shiny = 0 AND enriched = 2 AND id < ${KNOWN_MAX} AND id ${cmp} ${from} AND extract != ''${uid ? ` AND NOT EXISTS (SELECT 1 FROM inventory i WHERE i.user_id = ${+uid} AND i.card_id = c.id)` : ''} ORDER BY id ${dir} LIMIT 12)`;
+    const res = await env.DB.batch(slots.map(([, r]) => { const from = 1 + Math.floor(Math.random() * KNOWN_SPAN); return st(env, `SELECT * FROM ${pick('>=', 'ASC', r, from)} a UNION ALL SELECT * FROM ${pick('<', 'DESC', r, from)} b`); }));   // un point de départ au hasard, puis une des 24 cartes voisines (assez pour un paquet entier d'une même rareté)
+    slots.forEach(([i], k) => { const free = (res[k].results ?? []).filter(x => !seen.has(x.id)), c = free[Math.floor(Math.random() * free.length)]; if (c) { seen.add(c.id); out.set(i, c); } });
+  } catch (e) { console.error('cartes connues', e?.message); }   // en cas d'erreur : tirage direct dans le catalogue
+  return out;
+}
+const KNOWN_MAX = 90000000, KNOWN_SPAN = 17700000;   // au-delà : cartes de Noël, shiny et événements ; identifiants des vrais articles : jusqu'à 17,6 millions
 async function drawCards(env, origin, n, w = CFG.DROP, theme = null, ev = null, uid = null) {
   const { ranges } = await getMeta(env, origin);
   const uniq = !!uid && await uniqueOn(env), albumIds = uniq ? await albumCardIds(env, origin) : new Set();                                   // légendaires uniques : chaque légendaire tirée est réservée (une seule par article, une seule shiny)
@@ -113,6 +124,9 @@ async function drawCards(env, origin, n, w = CFG.DROP, theme = null, ev = null, 
   } catch { /* table absente ou erreur : tirage direct */ }
   const ready = claimed.filter(Boolean);
   const rows = new Map(ready.length ? (await all(env, `SELECT id, title, views FROM cards WHERE id IN (${placeholders(ready.length)})`, ...ready)).map(r => [r.id, r]) : []);
+  // réserve vide pour certaines cartes : on prend des cartes déjà connues en base (texte et photo prêts) plutôt que de relire les fichiers du catalogue (350 Ko chacun : le plan gratuit coupait la requête)
+  const missing = rarities.map((r, i) => i).filter(i => rarities[i] !== 'legendary' && !(claimed[i] && rows.has(claimed[i])));
+  if (missing.length) for (const [i, c] of await knownCards(env, missing.map(i => [i, rarities[i]]), new Set(rows.keys()), uid)) { claimed[i] = c.id; rows.set(c.id, c); }
   const taken = new Set();
   const used = new Set();                                                       // jamais deux fois la même carte dans un paquet
   const themed = theme ? theme.cards.slice() : null;
@@ -357,7 +371,8 @@ async function finishPack(env, ctx, user, drawn, spent = 0, fake = false) {
 // ---------- réserve de cartes prêtes (texte + photo déjà récupérés) ----------
 // Un tirage prend ses cartes dans cette réserve quand elle en a : plus aucune attente de Wikipédia à l'ouverture.
 // La tâche planifiée la remplit en continu avec des pages tirées au hasard (même loi que le tirage direct).
-const RESERVE_TARGET = { common: 250, uncommon: 120, rare: 80, super: 18, ultra: 12, legendary: 9 };   // raretés basses : grosse réserve relue sans écriture
+const RESERVE_TARGET = { common: 250, uncommon: 120, rare: 400, super: 140, ultra: 50, legendary: 9 };   // un joueur qui enchaîne 40 paquets prend environ 80 rares, 28 super rares et 10 ultra rares
+const RESERVE_LOW = 290;   // en dessous, une visite de joueur relance le remplissage
 const ASSET_ORIGIN = 'https://assets.local';
 async function refillReserve(env, max = 30) {
   const { ranges } = await getMeta(env, ASSET_ORIGIN);
@@ -387,7 +402,7 @@ async function maybeRefill(env, ctx) {
   if (now() - lastRefill < 120000) return;
   lastRefill = now();
   // le remplissage coûte des dizaines d'appels (Wikipédia, photos, base) : pendant la visite d'un joueur il n'a lieu que si la réserve est vraiment dégarnie ; sinon la tâche planifiée s'en charge
-  try { const have = Object.values(await reserveCounts(env)).reduce((t, r) => t + (+r.n || 0), 0), want = Object.values(RESERVE_TARGET).reduce((t, n) => t + n, 0); if (have >= want * 0.6) return; } catch { return; }
+  try { const have = Object.values(await reserveCounts(env)).reduce((t, r) => t + (+r.n || 0), 0); if (have >= RESERVE_LOW) return; } catch { return; }
   ctx.waitUntil(refillReserve(env).catch(e => console.error('refillReserve', e)));
 }
 
