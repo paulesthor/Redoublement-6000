@@ -4,7 +4,7 @@
 import { grantTitle, syncTitles, TITLE, onTrack } from './game.js';
 import { EVENT_ALBUMS, WEEKLY_BY, WEEKLY } from './events-data.js';
 import { uniqueOn, claimLegend, releaseLegends } from './unique.js';
-import { SHINY_OFFSET } from './util.js';
+import { SHINY_OFFSET, cardRows } from './util.js';
 
 const DAY = 86400000, HOUR = 3600000;
 export const WEEK_ANCHOR = '2026-01-05';      // un lundi : les semaines, week-ends et blocs sont comptés à partir de là
@@ -387,7 +387,7 @@ export function installEvents(d) {
     const t = now(), act = activeIn(await nearby(env, t), t), cur = act.find(e => e.kind === 'season');
     if (!cur || cur.idx < 1) bad('Aucune saison terminée', 404);
     const idx = cur.idx - 1, [winner, prize, mine, th] = await Promise.all([winnerOf(env, idx), prizeOf(env, idx), prevSeason(env, user.id, idx), themeOf(env, idx)]);
-    const card = prize ? await one(env, 'SELECT * FROM cards WHERE id = ?', prize.id) : null;
+    const card = prize ? (await cardRows(env, [prize.id]))[0] ?? null : null;
     if (card && !card.image) enrich(env, [prize.id]).catch(() => {});
     return { idx, name: seasonName(idx), theme: { name: SEASON_THEMES[th].name, emoji: SEASON_THEMES[th].emoji }, winner, prize: card, mine, me: user.id };
   });

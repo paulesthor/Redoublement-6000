@@ -61,6 +61,15 @@ const inv = await q('SELECT user_id, card_id, qty, rar FROM inventory WHERE user
 ok('chaque joueur n\'a plus que sa carte fondateur (légendaire, 1 exemplaire)', inv.length === 4 && inv.every(i => i.rar === 5 && +i.qty === 1) && new Set(inv.map(i => i.card_id)).size === 4, J(inv));
 ok('une seule légendaire par article dans tout le jeu, chacune réservée', +(await q('SELECT COUNT(*) n FROM (SELECT card_id FROM inventory WHERE rar = 5 GROUP BY card_id HAVING SUM(qty) > 1) x'))[0].n === 0 && +(await q('SELECT COUNT(*) n FROM inventory i WHERE i.rar = 5 AND NOT EXISTS (SELECT 1 FROM legend_taken t WHERE t.card_id = i.card_id)'))[0].n === 0);
 ok('elles portent le halo bêta', (await q('SELECT COUNT(*) n FROM cards WHERE beta = 1'))[0].n === 4);
+{ // badge BÊTA : seulement chez le fondateur, même si un autre joueur a un exemplaire du même article
+  const f = +inv.find(i => i.user_id === ids.Carl).card_id; await give(ids.Bob, f, 5);
+  const beta = async (t, u = '') => ((await call(t, 'GET', '/api/album/page' + u))[1].cards ?? []).filter(c => c.beta).map(c => +c.id), own = +inv.find(i => i.user_id === ids.Bob).card_id;
+  ok('badge : le fondateur le garde', J(await beta(C)) === J([f]));
+  ok('badge : absent chez un autre joueur qui a la même carte (il garde le sien sur sa propre carte)', J(await beta(B)) === J([own]), J(await beta(B)));
+  ok('badge : vu dans la collection du fondateur visitée par un autre, pas dans celle de l\'autre', J(await beta(B, '?user=' + ids.Carl)) === J([f]) && J(await beta(C, '?user=' + ids.Bob)) === J([own]));
+  const all_ = (await call(B, 'GET', '/api/album'))[1].cards.filter(c => c.beta).map(c => +c.id); ok('badge : pareil dans la collection complète', J(all_) === J([own]), J(all_));
+  await q('DELETE FROM inventory WHERE user_id = ? AND card_id = ?', ids.Bob, f);
+}
 ok('l\'administrateur (Alice) reçoit Mia Khalifa', +inv.find(i => i.user_id === ids.Alice).card_id === GIFT.id && (await q('SELECT title FROM cards WHERE id = ?', GIFT.id))[0].title === 'Mia Khalifa');
 const u = await q('SELECT coins, pack_stock, packs_opened, duel_wins, title FROM users WHERE id = ?', ids.Alice);
 ok('état de départ : 500 pièces, 10 paquets, statistiques à zéro, titre Pionnier', u[0].coins === START.coins && u[0].pack_stock === START.packs && +u[0].packs_opened === 0 && +u[0].duel_wins === 0 && u[0].title === FOUNDER_TITLE, J(u));

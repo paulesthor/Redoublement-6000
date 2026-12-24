@@ -70,7 +70,14 @@ export async function keep(env, ctx, key, maxAge, compute, wait = true) {
   return hit?.v ?? null;
 }
 export const placeholders = n => Array(n).fill('?').join(',');
-export const cardRows = (env, ids) => (ids.length ? all(env, `SELECT * FROM cards WHERE id IN (${placeholders(ids.length)})`, ...ids) : Promise.resolve([]));
+// « beta » est posé sur l'article lui-même, partagé par tous ceux qui en ont un exemplaire : il est retiré ici, seule la collection du fondateur l'affiche (founderBadge)
+export const cardRows = async (env, ids) => (ids.length ? (await all(env, `SELECT * FROM cards WHERE id IN (${placeholders(ids.length)})`, ...ids)).map(c => ({ ...c, beta: 0 })) : []);
+/** Badge « BÊTA » : gardé seulement sur la carte fondateur du propriétaire uid de cette collection. Lecture faite uniquement si une des cartes porte le badge. */
+export async function founderBadge(env, uid, cards) {
+  if (!cards.some(c => c.beta)) return cards;
+  let mine = null; try { mine = +JSON.parse((await one(env, 'SELECT founder FROM season0_recap WHERE user_id = ?', uid))?.founder ?? '{}').id; } catch { /* bilan illisible : pas de badge */ }
+  return cards.map(c => (c.beta && +c.id !== mine ? { ...c, beta: 0 } : c));
+}
 
 export const SESSION_MAX_AGE = 180 * 86400000;   // une connexion reste valable 180 jours
 export const userFromToken = (env, token) => token

@@ -1,6 +1,6 @@
 import CFG from './config.js';
 import { SHINY_OFFSET, SHARD, RANK, stats, urlOf, caseSql, HttpError, bad, json, one, all, run, st, placeholders, keep, cardRows,
-  userFromToken, hash, hashPw, randomHex, notify, searchBucket, flushUsage, randomPool, isQuotaError, nextResetMs, QUOTA_MSG, meter, takeMeter, recHttp } from './util.js';
+  userFromToken, founderBadge, hash, hashPw, randomHex, notify, searchBucket, flushUsage, randomPool, isQuotaError, nextResetMs, QUOTA_MSG, meter, takeMeter, recHttp } from './util.js';
 import { withDb } from './pg.js';
 import { handleMigrate } from './migrate.js';
 import { secure } from './secure.js';
@@ -374,7 +374,7 @@ async function finishPack(env, ctx, user, drawn, spent = 0, fake = false, op = {
   const before = new Set(res[0].results.map(r => r.card_id)), rows = new Map(res.at(-2).results.map(c => [c.id, c])), favs = new Set(res.at(-1).results.map(r => r.card_id));
   if (now() - (lastCheck.get(user.id) || 0) > 900000) { lastCheck.set(user.id, now()); ctx.waitUntil(checkAchievements(env, ctx, user).catch(() => {})); }   // la vérification relit toute la collection : au plus toutes les 15 min
   const seen = new Set();
-  const cards = drawn.map(c => { const isNew = !before.has(c.id) && !seen.has(c.id); seen.add(c.id); return { ...rows.get(c.id), isNew, fav: favs.has(c.id) ? 1 : 0 }; })
+  const cards = drawn.map(c => { const isNew = !before.has(c.id) && !seen.has(c.id); seen.add(c.id); return { ...rows.get(c.id), beta: 0, isNew, fav: favs.has(c.id) ? 1 : 0 }; })
     .sort((a, b) => RANK[b.rarity] - RANK[a.rarity] || b.shiny - a.shiny);
   if (god) {                                                                  // annonce à tout le monde
     notify(env, ctx, { t: 'hit', user: user.name, title: 'un GODPACK', shiny: false, ts: now() });
@@ -1054,7 +1054,7 @@ route('GET', '/api/album/page', async ({ env, user, query }) => {
   const more = rows.length > PAGE, page = rows.slice(0, PAGE);
   const det = page.length ? new Map((await all(env, `SELECT c.*, ${AVG} AS avg_price FROM cards c WHERE c.id IN (${placeholders(page.length)})`, ...page.map(x => x.card_id))).map(c => [c.id, c])) : new Map();
   const cards = page.map(x => { const c = det.get(x.card_id), rar = RANK[c.rarity]; return { ...boosted(c, rar, x.lvl), qty: x.qty, acquired: x.acquired, fav: x.fav, ...(uid === user.id ? { fuse: fuseInfo(rar, c.shiny, x.lvl, x.qty) } : {}) }; });
-  return { cards, next: more ? cols.map(c => page.at(-1)[c === 'card_id' ? 'card_id' : c]) : null };
+  return { cards: await founderBadge(env, uid, cards), next: more ? cols.map(c => page.at(-1)[c === 'card_id' ? 'card_id' : c]) : null };
 });
 const statsCache = new Map();         // userId -> { t, v } : relire toute la collection coûte cher, on garde le résultat 60 s (vidé par les ventes)
 /** Prix de vente moyen par rareté (identique pour tous) : recalculé au plus toutes les 6 h, en arrière-plan. */
@@ -1089,7 +1089,7 @@ route('GET', '/api/album', async ({ env, ctx, user, origin, query }) => {
     ORDER BY ${caseSql('c.rarity', Object.fromEntries(RARITIES.map(r => [r, RARITIES.length - 1 - RANK[r]])))}, c.shiny DESC, c.views DESC`, user.id);
   const total = Object.fromEntries(RARITIES.map(r => [r, meta.ranges[r][1] - meta.ranges[r][0]]));
   const rarityAvg = await rarityAvgOf(env, ctx) ?? {};
-  return { cards, total, rarityAvg };
+  return { cards: await founderBadge(env, user.id, cards), total, rarityAvg };
 });
 
 // ---------- paquets thématiques : les légendaires du paquet viennent toutes d'une même catégorie ----------
